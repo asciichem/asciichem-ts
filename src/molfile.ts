@@ -238,8 +238,40 @@ export function writeMolfile(molecule: Molecule, name = ""): string {
     layoutAligned &&
     modelAtoms.every((atom) => atom.x2 !== undefined && atom.y2 !== undefined);
 
+  // The stereo construction (chemomer#159's writer-class fix): a
+  // chiral drawing in layout mode claims its wedges through the
+  // construction — the fitted hands (TH1 up, TH2 down) over the drawn
+  // geometry, flipped when the drawn triangle deviates from the
+  // canonical one (the deviation evaluation is geometry-exact, so
+  // authored drawings claim correctly too). A pure-laid drawing also
+  // REPLACES its coordinates with the chemomer synthesis's
+  // oracle-anchored geometry (the string-order axis, each marked
+  // centre's heavy ligands in a trigonal triangle) — the flat wedge
+  // rule on an arbitrary layout drew the enantiomer on the whole
+  // PubChem-anchored stereo tranche. The construction coordinates
+  // emit verbatim (already in the molfile convention), which keeps
+  // write∘parse∘write a byte fixed point: the re-parsed drawing
+  // re-claims through the same construction over the same geometry.
+  const chiral = modelAtoms.some(
+    (atom) => atom.chirality === "TH1" || atom.chirality === "TH2",
+  );
+  const construction = layoutAligned && chiral;
+  let constructionPositions: { x: number; y: number }[] | null = null;
+  if (construction && pureLaid) {
+    constructionPositions = synthesizeStereoPositions(atoms, edges, baseAtoms);
+    for (let index = 0; index < baseAtoms; index++) {
+      coords[index] = constructionPositions[index];
+    }
+  } else if (construction) {
+    constructionPositions = coords.slice();
+  }
+
   const wedges = new Map<number, { from: number; to: number; stereo: number }>();
-  if (pureLaid || allAuthored) {
+  if (constructionPositions !== null) {
+    constructionWedges(atoms, edges, constructionPositions, baseAtoms).forEach(
+      (claim, bondIndex) => wedges.set(bondIndex, claim),
+    );
+  } else if (pureLaid || allAuthored) {
     const graphView = {
       atoms: modelAtoms,
       bonds: modelEdges.map((edge) => ({
@@ -278,9 +310,11 @@ export function writeMolfile(molecule: Molecule, name = ""): string {
   atoms.forEach((atom, index) => {
     const { x, y } = coords[index];
     // Pure-laid drawings speak SVG orientation; the molfile drawing
-    // convention is y rising (the flip is pure-laid only, and -0
-    // normalizes to 0).
-    const flipped = pureLaid ? -y : y;
+    // convention is y rising (the flip is pure-laid only — the
+    // construction coordinates already speak the molfile convention —
+    // and -0 normalizes to 0).
+    const flipped =
+      pureLaid && constructionPositions === null ? -y : y;
     const yy = flipped === 0 ? 0 : flipped;
     const z = atom.z2 ?? 0;
     // The parity field rides every atom line (0 when achiral) and the
@@ -314,6 +348,149 @@ export function writeMolfile(molecule: Molecule, name = ""): string {
       .filter((l): l is string => l !== null)
       .join("\n") + "\n"
   );
+}
+
+const SCALE = 60.0;
+const SLOTS = [90.0, 210.0, 330.0];
+
+// The stereo construction's positions (the chemomer synthesis's
+// oracle-anchored convention, chemomer#159): the string-order axis,
+// then each marked centre's heavy ligands in a trigonal triangle. A
+// ligand another centre's triangle placed — or a marked centre itself
+// (ring-adjacent centres bond each other) — is never moved.
+function synthesizeStereoPositions(
+  atoms: Atom[],
+  edges: Edge[],
+  baseAtoms: number,
+): { x: number; y: number }[] {
+  const positions = atoms.map((_, index) => ({ x: index * SCALE, y: 0 }));
+  const chiral: number[] = [];
+  for (let index = 0; index < baseAtoms; index++) {
+    if (atoms[index].chirality === "TH1" || atoms[index].chirality === "TH2") {
+      chiral.push(index);
+    }
+  }
+  const placed = new Set<number>();
+  for (const center of chiral) {
+    const neighbors: number[] = [];
+    for (const edge of edges) {
+      if (edge.from === center) neighbors.push(edge.to);
+      else if (edge.to === center) neighbors.push(edge.from);
+    }
+    if (neighbors.length < 2) continue;
+    neighbors.slice(0, 3).forEach((neighbor, slot) => {
+      if (chiral.includes(neighbor) || placed.has(neighbor)) return;
+      const radians = (SLOTS[slot] * Math.PI) / 180;
+      positions[neighbor] = {
+        x: positions[center].x + SCALE * Math.cos(radians),
+        y: SCALE * Math.sin(radians),
+      };
+      placed.add(neighbor);
+    });
+  }
+  return positions;
+}
+
+// The 3D parity lift (the chemomer canonical/stereo atom_parity): the
+// heavy ligands lift to normalized 3D — the wedge bond's target
+// carries z = ± its drawn length — the implicit hydrogen closes the
+// tetrahedron at −(sum), and the bit is the triple product's sign
+// (negative = odd), inverted once because the H was appended last.
+// null for degenerate geometry.
+function constructionAtomParity(
+  positions: { x: number; y: number }[],
+  edges: Edge[],
+  wedgeIndex: number,
+  ligands: number[],
+  code: number,
+): number | null {
+  const wedge = edges[wedgeIndex];
+  const { x: cx, y: cy } = positions[wedge.from];
+  const sign = code === 1 ? -1.0 : 1.0;
+  const coord: [number, number, number][] = [];
+  for (const atom of ligands.slice(0, 3)) {
+    const { x, y } = positions[atom];
+    const dx = x - cx;
+    const dy = y - cy;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-9) return null;
+    const z = atom === wedge.to ? sign * len : 0.0;
+    coord.push([dx / len, dy / len, z / len]);
+  }
+  const hydrogen = [0, 1, 2].map((axis) =>
+    -coord.reduce((sum, entry) => sum + entry[axis], 0),
+  );
+  const v1 = [0, 1, 2].map((axis) => coord[1][axis] - coord[0][axis]);
+  const v2 = [0, 1, 2].map((axis) => coord[2][axis] - coord[0][axis]);
+  const v3 = [0, 1, 2].map((axis) => hydrogen[axis] - coord[0][axis]);
+  const cross = [
+    v1[1] * v2[2] - v1[2] * v2[1],
+    v1[2] * v2[0] - v1[0] * v2[2],
+    v1[0] * v2[1] - v1[1] * v2[0],
+  ];
+  const triple = cross.reduce((sum, value, axis) => sum + value * v3[axis], 0);
+  if (Math.abs(triple) < 1e-12) return null;
+  return (triple < 0.0 ? 1 : 0) ^ 1;
+}
+
+// The construction's wedge claims: one per chiral atom on its first
+// bond to a LATER atom, oriented centre-first, TH1 up / TH2 down —
+// flipped when the drawn triangle deviates from the canonical one
+// (both deviation evaluations read the same provisional code, so the
+// difference is purely geometric). A centre whose ligand set cannot
+// complete a tetrahedron is not drawable — the laid path declines.
+function constructionWedges(
+  atoms: Atom[],
+  edges: Edge[],
+  positions: { x: number; y: number }[],
+  baseAtoms: number,
+): Map<number, { from: number; to: number; stereo: number }> {
+  const wedges = new Map<number, { from: number; to: number; stereo: number }>();
+  const chiral: number[] = [];
+  for (let index = 0; index < baseAtoms; index++) {
+    if (atoms[index].chirality === "TH1" || atoms[index].chirality === "TH2") {
+      chiral.push(index);
+    }
+  }
+  for (const center of chiral) {
+    const neighbors: number[] = [];
+    for (const edge of edges) {
+      if (edge.from === center) neighbors.push(edge.to);
+      else if (edge.to === center) neighbors.push(edge.from);
+    }
+    const statedH = (atoms[center].hydrogens ?? 0) > 0;
+    const distinct = new Set(neighbors);
+    if (distinct.size !== neighbors.length || neighbors.length + (statedH ? 1 : 0) !== 4) {
+      continue;
+    }
+    const bonds: [number, number][] = [];
+    edges.forEach((edge, index) => {
+      if (edge.from === center) bonds.push([index, edge.to]);
+      else if (edge.to === center) bonds.push([index, edge.from]);
+    });
+    const claim = bonds.find(([, neighbor]) => neighbor > center);
+    if (claim === undefined) continue;
+    const wedgeIndex = claim[0];
+    if (edges[wedgeIndex].from !== center) {
+      const other = edges[wedgeIndex].from;
+      edges[wedgeIndex].from = center;
+      edges[wedgeIndex].to = other;
+    }
+    const scratch = positions.slice();
+    const { x: cx } = positions[center];
+    neighbors.slice(0, 3).forEach((neighbor, slot) => {
+      const radians = (SLOTS[slot] * Math.PI) / 180;
+      scratch[neighbor] = { x: cx + SCALE * Math.cos(radians), y: SCALE * Math.sin(radians) };
+    });
+    const canonical = constructionAtomParity(scratch, edges, wedgeIndex, neighbors, 1);
+    const actual = constructionAtomParity(positions, edges, wedgeIndex, neighbors, 1);
+    let stereo = atoms[center].chirality === "TH1" ? 1 : 6;
+    if (canonical !== null && actual !== null && canonical !== actual) {
+      stereo = stereo === 1 ? 6 : 1;
+    }
+    wedges.set(wedgeIndex, { from: center, to: edges[wedgeIndex].to, stereo });
+  }
+  return wedges;
 }
 
 function fixed(n: number): string {
