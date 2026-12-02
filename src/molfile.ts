@@ -439,6 +439,29 @@ function constructionAtomParity(
 // (both deviation evaluations read the same provisional code, so the
 // difference is purely geometric). A centre whose ligand set cannot
 // complete a tetrahedron is not drawable — the laid path declines.
+/** The permutation parity between the centre's semantic ligand order
+ * (Atom.ligandOrder) and the bond order the construction realizes; 0
+ * when the model carries no semantic order (every non-SMILES path —
+ * the identity convention) or the two orders agree. */
+function orderDeltaFor(atom: Atom, neighbors: number[]): number {
+  const semantic = atom.ligandOrder;
+  if (semantic === undefined) return 0;
+  const positions: number[] = [];
+  for (const ligand of neighbors) {
+    const position = semantic.indexOf(ligand);
+    if (position === -1) return 0;
+    positions.push(position);
+  }
+  if (new Set(positions).size !== neighbors.length) return 0;
+  let inversions = 0;
+  for (let i = 0; i < positions.length; i++) {
+    for (const later of positions.slice(i + 1)) {
+      if (positions[i] > later) inversions += 1;
+    }
+  }
+  return inversions % 2;
+}
+
 function constructionWedges(
   atoms: Atom[],
   edges: Edge[],
@@ -484,8 +507,18 @@ function constructionWedges(
     });
     const canonical = constructionAtomParity(scratch, edges, wedgeIndex, neighbors, 1);
     const actual = constructionAtomParity(positions, edges, wedgeIndex, neighbors, 1);
+    // The marks are defined over the SMILES semantic ligand order
+    // (Atom.ligandOrder, set by the SMILES parser at marked centres);
+    // the recipe's slots and the perception's composition run in
+    // bond order. The reordering's parity flips the hand the mark
+    // asks for exactly when a ring bond closed late — fold it into
+    // the code with the geometric deviation (the chemomer#159
+    // ring-closure class).
+    const deviates = canonical !== null && actual !== null && canonical !== actual;
+    const orderDelta = orderDeltaFor(atoms[center], neighbors);
+    const flip = deviates !== (orderDelta === 1);
     let stereo = atoms[center].chirality === "TH1" ? 1 : 6;
-    if (canonical !== null && actual !== null && canonical !== actual) {
+    if (flip) {
       stereo = stereo === 1 ? 6 : 1;
     }
     wedges.set(wedgeIndex, { from: center, to: edges[wedgeIndex].to, stereo });

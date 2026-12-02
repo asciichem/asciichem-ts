@@ -25,6 +25,12 @@ class SmilesParser {
   private pendingShape: "chain" | "branch" | undefined;
   private pendingDirection: "up" | "down" | undefined;
   private edgeDirections = new Map<string, "up" | "down">();
+  /** Each atom's heavy ligands in SMILES semantic order (previous
+   * atom, ring digits in order, branches in order, continuation).
+   * Ring openings record the slot they opened at; the closure
+   * inserts the partner there. */
+  private ligandOrders = new Map<number, number[]>();
+  private pendingRingSlots = new Map<string, [number, number]>();
 
   constructor(private readonly source: string) {}
 
@@ -47,6 +53,8 @@ class SmilesParser {
     this.pendingKind = undefined;
     this.pendingDirection = undefined;
     this.pendingShape = undefined;
+    this.ligandOrders = new Map();
+    this.pendingRingSlots = new Map();
 
     this.chain();
 
@@ -54,6 +62,17 @@ class SmilesParser {
       const digits = [...this.openRings.keys()].sort().join(", ");
       throw new ParseError(`unclosed ring bond digit(s): ${digits} in ${JSON.stringify(this.source)}`);
     }
+
+    // The chirality marks are defined over the SMILES semantic ligand
+    // order; the model's bond list cannot carry a per-centre order,
+    // so marked centres carry it explicitly (Atom.ligandOrder) and
+    // the stereo writers fold the reordering parity against the bond
+    // order from it.
+    this.ligandOrders.forEach((order, index) => {
+      if (this.atoms[index]?.chirality !== undefined) {
+        this.atoms[index].ligandOrder = order;
+      }
+    });
 
     const edges: Edge[] = [];
     this.adjacency.forEach((neighbors, index) => {
@@ -139,8 +158,23 @@ class SmilesParser {
         );
       }
       this.addEdge(opener, this.parent!, kind, "ring");
+      // The closing digit sits in its own token (append); the
+      // opening digit sat in the opener's — insert the partner at
+      // the recorded slot.
+      const parent = this.parent!;
+      this.ligandOrders.set(parent, [...(this.ligandOrders.get(parent) ?? []), opener]);
+      const opened = this.pendingRingSlots.get(digit);
+      this.pendingRingSlots.delete(digit);
+      if (opened !== undefined) {
+        const [openAtom, slot] = opened;
+        const order = this.ligandOrders.get(openAtom) ?? [];
+        order.splice(Math.min(slot, order.length), 0, parent);
+        this.ligandOrders.set(openAtom, order);
+      }
     } else {
       this.openRings.set(digit, this.parent!);
+      const slot = (this.ligandOrders.get(this.parent!) ?? []).length;
+      this.pendingRingSlots.set(digit, [this.parent!, slot]);
     }
   }
 
@@ -157,6 +191,11 @@ class SmilesParser {
           this.pendingDirection,
         );
       }
+      this.ligandOrders.set(index, [...(this.ligandOrders.get(index) ?? []), this.parent]);
+      this.ligandOrders.set(this.parent, [
+        ...(this.ligandOrders.get(this.parent) ?? []),
+        index,
+      ]);
     }
     this.parent = index;
     this.pendingKind = undefined;
@@ -549,7 +588,18 @@ class DeterministicWriter {
     if (!atom.chirality) return "";
     const ref: (number | "h")[] = [];
     if (atom.hydrogens) ref.push("h");
-    ref.push(...this.modelOrder[index]);
+    // The reference order is the chirality marks' own:
+    // Atom.ligandOrder (the SMILES semantic order) when the parser
+    // recorded it, the model's creation order otherwise.
+    const semantic = atom.ligandOrder;
+    if (semantic !== undefined) {
+      ref.push(...semantic);
+      for (const neighbour of this.modelOrder[index]) {
+        if (!semantic.includes(neighbour)) ref.push(neighbour);
+      }
+    } else {
+      ref.push(...this.modelOrder[index]);
+    }
     const written: (number | "h")[] = [];
     if (atom.hydrogens) written.push("h");
     written.push(...this.writtenOrder[index]);

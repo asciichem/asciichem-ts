@@ -245,6 +245,14 @@ export class Atom extends Node {
     readonly xFract?: number,
     readonly yFract?: number,
     readonly zFract?: number,
+    /** The atom's heavy ligands in the chirality marks' REFERENCE
+     * order — the SMILES semantic order (previous atom, ring digits
+     * in order, branches in order, continuation), as atom indices.
+     * Set by the SMILES parser at marked centres only; every other
+     * path leaves it undefined (the identity convention: the
+     * chirality speaks the model's own creation order). Parse-side
+     * convention carrier, not wire state. */
+    public ligandOrder?: number[],
   ) {
     super();
   }
@@ -275,6 +283,7 @@ export class Atom extends Node {
       "xFract" in changes ? changes.xFract : this.xFract,
       "yFract" in changes ? changes.yFract : this.yFract,
       "zFract" in changes ? changes.zFract : this.zFract,
+      "ligandOrder" in changes ? changes.ligandOrder : this.ligandOrder,
     );
   }
 
