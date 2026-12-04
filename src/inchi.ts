@@ -16,6 +16,14 @@ export interface InchiEngine {
   identity(molecule: Molecule): InchiIdentity;
 }
 
+// The molfile leg of the pipe: the identity of a WRITTEN molfile. The
+// conformance truth gate reads a runtime's own written bytes through
+// it (asciichem-tests#54) — a writer's stereo hand lives or dies on
+// what the engine reads back, never on the bytes alone.
+export interface MolfileIdentityEngine {
+  identityOfMolfile(molfile: string): InchiIdentity;
+}
+
 export const INSTALL_GUIDE =
   "install an InChI engine for asciichem-ts (WASM build of the IUPAC " +
   "library, TODO.impl/48) and register it via setInchiEngine";
@@ -40,4 +48,15 @@ export function identityFor(molecule: Molecule, selected?: InchiEngine): InchiId
   const chosen = selected ?? engine;
   if (!chosen) throw new EngineMissingError();
   return chosen.identity(molecule);
+}
+
+export function molfileIdentityFor(molfile: string, selected?: InchiEngine): InchiIdentity {
+  const chosen = selected ?? engine;
+  if (!chosen) throw new EngineMissingError();
+  if (!("identityOfMolfile" in chosen)) {
+    throw new AsciiChemError(
+      "the registered InChI engine reads models only — it cannot read a written molfile",
+    );
+  }
+  return (chosen as MolfileIdentityEngine).identityOfMolfile(molfile);
 }

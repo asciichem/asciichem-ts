@@ -22,7 +22,12 @@ import { createRequire } from "node:module";
 import { Molecule } from "./model.js";
 import { writeMolfile } from "./molfile.js";
 import { AsciiChemError } from "./errors.js";
-import { setInchiEngine, type InchiEngine, type InchiIdentity } from "./inchi.js";
+import {
+  setInchiEngine,
+  type InchiEngine,
+  type InchiIdentity,
+  type MolfileIdentityEngine,
+} from "./inchi.js";
 
 // The chemomer wasm surface (the published chemomer.d.ts). The
 // reaction-identity layer (the RInChI functions) ships in 1.1.0+.
@@ -69,14 +74,17 @@ export function chemomerAvailable(): boolean {
 // The engine: molecule → molfile → chemomer wasm → Identity. The wasm
 // module initialises synchronously at import time (its glue compiles
 // the .wasm in the module body), so once imported every call is sync.
-class WasmEngine implements InchiEngine {
+class WasmEngine implements InchiEngine, MolfileIdentityEngine {
   constructor(private readonly chemomer: ChemomerWasm) {}
 
   identity(molecule: Molecule): InchiIdentity {
     // A molecular formula is not a structure: the molfile writer
     // rejects unbonded multi-atom molecules, and that rejection is the
     // identity error the linter cross-check reports (never a raise).
-    const molfile = writeMolfile(molecule);
+    return this.identityOfMolfile(writeMolfile(molecule));
+  }
+
+  identityOfMolfile(molfile: string): InchiIdentity {
     return {
       inchi: this.chemomer.from_molfile(molfile),
       inchikey: this.chemomer.inchikey(molfile),
