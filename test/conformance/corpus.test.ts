@@ -24,7 +24,7 @@ import { renderMathml } from "../../src/formatter/mathml.js";
 import { buildGraph } from "../../src/structure.js";
 import { validIdentifier } from "../../src/identifiers.js";
 import { runLinter, type Diagnostic } from "../../src/linter.js";
-import { inchiEngine } from "../../src/inchi.js";
+import { inchiEngine, molfileIdentityFor } from "../../src/inchi.js";
 import { initCml, parseCmlToFormula } from "../../src/cml.js";
 import { runCli } from "../../src/cli.js";
 import { chemomerAvailable, registerChemomerEngine, rinchiChemomer, type RinchiSurface } from "../../src/inchi-chemomer.js";
@@ -268,6 +268,30 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       it(fixture.id, () => {
         const molecule = parseSmiles(fixture.smiles as string).nodes[0];
         expect(writeMolfile(molecule, "")).toBe(fixture.writtenMolfile);
+      });
+    }
+  });
+
+  // The write family's truth column (asciichem-tests#56): the identity
+  // of this runtime's OWN written molfile must be the recorded truth of
+  // the row's SMILES. The byte pin alone is self-referential — a writer
+  // could flip a stereocentre's hand and stay green against a golden
+  // recorded from itself; this row reads the hand back. Engine-postured
+  // like the SMILES identity: without the chemomer extra the rows
+  // skip and report.
+  describe.skipIf(writeCases.length === 0)("molfile-write truth", () => {
+    const posture: "none" | "inchi" = chemomerAvailable() ? "inchi" : "none";
+    beforeAll(async () => {
+      if (posture === "inchi") await registerChemomerEngine();
+    });
+
+    for (const fixture of writeCases) {
+      it.runIf(posture === "inchi")(fixture.id, () => {
+        const molecule = parseSmiles(fixture.smiles as string).nodes[0];
+        expect(
+          molfileIdentityFor(writeMolfile(molecule, "")).inchi,
+          fixture.id,
+        ).toBe(fixture.inchi);
       });
     }
   });
