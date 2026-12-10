@@ -505,25 +505,82 @@ function constructionWedges(
       const radians = (SLOTS[slot] * Math.PI) / 180;
       scratch[neighbor] = { x: cx + SCALE * Math.cos(radians), y: SCALE * Math.sin(radians) };
     });
-    const canonical = constructionAtomParity(scratch, edges, wedgeIndex, neighbors, 1);
-    const actual = constructionAtomParity(positions, edges, wedgeIndex, neighbors, 1);
-    // The marks are defined over the SMILES semantic ligand order
-    // (Atom.ligandOrder, set by the SMILES parser at marked centres);
-    // the recipe's slots and the perception's composition run in
-    // bond order. The reordering's parity flips the hand the mark
-    // asks for exactly when a ring bond closed late — fold it into
-    // the code with the geometric deviation (the chemomer#159
-    // ring-closure class).
-    const deviates = canonical !== null && actual !== null && canonical !== actual;
-    const orderDelta = orderDeltaFor(atoms[center], neighbors);
-    const flip = deviates !== (orderDelta === 1);
     let stereo = atoms[center].chirality === "TH1" ? 1 : 6;
+    let flip: boolean;
+    if (statedH) {
+      const canonical = constructionAtomParity(scratch, edges, wedgeIndex, neighbors, 1);
+      const actual = constructionAtomParity(positions, edges, wedgeIndex, neighbors, 1);
+      // The marks are defined over the SMILES semantic ligand order
+      // (Atom.ligandOrder, set by the SMILES parser at marked centres);
+      // the recipe's slots and the perception's composition run in
+      // bond order. The reordering's parity flips the hand the mark
+      // asks for exactly when a ring bond closed late — fold it into
+      // the code with the geometric deviation (the chemomer#159
+      // ring-closure class).
+      const deviates = canonical !== null && actual !== null && canonical !== actual;
+      const orderDelta = orderDeltaFor(atoms[center], neighbors);
+      flip = deviates !== (orderDelta === 1);
+    } else {
+      // Four heavy ligands: the tetrahedron closes on the FOURTH REAL
+      // LIGAND, not on a phantom hydrogen — the H-closing lift
+      // describes a different tetrahedron and never detects the hand
+      // this class draws (the bromochlorofluoromethane golden class).
+      // The realized bit is the reference-ordered triple product over
+      // the drawn coordinates; the SMILES mark demands TH1 = positive.
+      const requiredPositive = stereo === 1;
+      const realized = constructionFourLigandParity(
+        positions, edges[wedgeIndex], stereo, atoms[center], neighbors,
+      );
+      flip = realized !== null && realized !== requiredPositive;
+    }
     if (flip) {
       stereo = stereo === 1 ? 6 : 1;
     }
     wedges.set(wedgeIndex, { from: center, to: edges[wedgeIndex].to, stereo });
   }
   return wedges;
+}
+
+// The four-heavy-ligand lift: the reference-ordered triple product over
+// the drawn coordinates. The wedge target lifts by the drawn code's
+// sign (1 = −z, 6 = +z, the construction's own convention); the other
+// three stay in-plane. True when the realized bit is positive — TH1's
+// requirement over the SMILES reference order (Atom.ligandOrder, bond
+// order as the fallback). Null for degenerate geometry or an order
+// that misses the drawn ligands.
+function constructionFourLigandParity(
+  positions: { x: number; y: number }[],
+  wedge: Edge,
+  code: number,
+  atom: Atom,
+  neighbors: number[],
+): boolean | null {
+  const order = atom.ligandOrder ?? neighbors;
+  if (order.length !== 4 || order.some((index) => !neighbors.includes(index))) {
+    return null;
+  }
+  const { x: cx, y: cy } = positions[wedge.from];
+  const coords: [number, number, number][] = [];
+  for (const atomIndex of order) {
+    const { x, y } = positions[atomIndex];
+    const dx = x - cx;
+    const dy = y - cy;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-9) return null;
+    const z = atomIndex === wedge.to ? (code === 1 ? -len : len) : 0.0;
+    coords.push([dx / len, dy / len, z / len]);
+  }
+  const v1 = [0, 1, 2].map((axis) => coords[1][axis] - coords[0][axis]);
+  const v2 = [0, 1, 2].map((axis) => coords[2][axis] - coords[0][axis]);
+  const v3 = [0, 1, 2].map((axis) => coords[3][axis] - coords[0][axis]);
+  const cross = [
+    v1[1] * v2[2] - v1[2] * v2[1],
+    v1[2] * v2[0] - v1[0] * v2[2],
+    v1[0] * v2[1] - v1[1] * v2[0],
+  ];
+  const triple = cross.reduce((sum, value, axis) => sum + value * v3[axis], 0);
+  if (Math.abs(triple) < 1e-12) return null;
+  return triple > 0.0;
 }
 
 function fixed(n: number): string {
