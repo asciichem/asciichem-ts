@@ -20,13 +20,13 @@
 import { createRequire } from "node:module";
 import { AsciiChemError } from "./errors.js";
 
-interface PlurimathCompat {
-  new (data: string, format: string): { data: unknown; toMathml(): string; toLatex(): string };
+interface PlurimathCompat<T = unknown> {
+  new (data: string, format: "asciimath"): { readonly data: T; toMathml(): string; toLatex(): string };
 }
 
-interface PlurimathDeepApi {
-  toMathml(node: unknown, options?: { displayStyle?: boolean | string | null }): string;
-  toLatex(node: unknown): string;
+interface PlurimathDeepApi<T = unknown> {
+  toMathml(node: T, options?: { readonly displayStyle?: boolean | string | null }): string;
+  toLatex(node: T): string;
 }
 
 interface PlurimathMathEngine {
@@ -92,9 +92,12 @@ export async function registerPlurimathMath(): Promise<void> {
 // imports the module(s) and hands them over. The three entries are
 // optional: an absent mathml/latex entry renders that surface through
 // the compat class's own method.
-export function registerPlurimathMathFromModule(
-  mod: { Plurimath?: PlurimathCompat; default?: PlurimathCompat },
-  entries?: { mathml?: { toMathml: PlurimathDeepApi["toMathml"] }; latex?: { toLatex: PlurimathDeepApi["toLatex"] } },
+export function registerPlurimathMathFromModule<T = unknown>(
+  mod: { Plurimath?: PlurimathCompat<T>; default?: PlurimathCompat<T> },
+  entries?: {
+    mathml?: { toMathml: PlurimathDeepApi<T>["toMathml"] };
+    latex?: { toLatex: PlurimathDeepApi<T>["toLatex"] };
+  },
 ): void {
   if (engine) return;
   const Plurimath = mod.Plurimath ?? mod.default;

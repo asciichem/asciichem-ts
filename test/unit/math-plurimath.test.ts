@@ -6,7 +6,7 @@
 // a posture, never a failure.
 import { describe, expect, it } from "vitest";
 import "../../src/index.js";
-import { plurimathAvailable, registerPlurimathMath } from "../../src/math-plurimath.js";
+import { plurimathAvailable, registerPlurimathMath, registerPlurimathMathFromModule } from "../../src/math-plurimath.js";
 import { parseText } from "../../src/parser.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
 
@@ -42,5 +42,23 @@ describe("plurimath math engine", () => {
     // displaystyle attribute with it — is not part of that surface).
     expect(renderMathml(formula)).toContain('<msub xmlns="http://www.w3.org/1998/Math/MathML">');
     expect(renderMathml(formula)).toContain("<mo xmlns=");
+  });
+
+  it("type-checks narrowed Format and MathNode module shapes without casts", () => {
+    type NarrowFormat = "asciimath" | "latex" | "mathml";
+    interface BaseNode { readonly kind: string }
+    interface FormulaNode extends BaseNode { readonly kind: "formula" }
+    class NarrowPlurimath {
+      readonly data: FormulaNode = { kind: "formula" };
+      constructor(_data: string, _format: NarrowFormat) {}
+      toMathml(): string { return "<math/>"; }
+      toLatex(): string { return ""; }
+    }
+    const compat = { Plurimath: NarrowPlurimath, default: NarrowPlurimath };
+    const mathml = { toMathml: (_node: BaseNode, _opts?: { readonly displayStyle?: boolean | string | null } | null) => "<math/>" };
+    const latex = { toLatex: (_node: BaseNode, _opts?: { readonly formatter?: unknown } | null) => "" };
+    // Compile-time check only: do not register a fake engine into module state.
+    const check: () => void = () => registerPlurimathMathFromModule(compat, { mathml, latex });
+    expect(typeof check).toBe("function");
   });
 });
