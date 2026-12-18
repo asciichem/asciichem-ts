@@ -36,14 +36,14 @@
     "bench": "npm run build >/dev/null && node bench/engines.mjs"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "ajv": "^8.17.1",
-    "typescript": "^5.6.3",
-    "vitest": "^2.1.8",
-    "yaml": "^2.6.1"
+    "@types/node": "^26.6.12",
+    "ajv": "^8.20.0",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9",
+    "yaml": "^2.9.1"
   },
   "dependencies": {
-    "leptris": "^0.1.53",
-    "parsanol": "^1.5.0"
+    "leptris": "^0.1.110",
+    "parsanol": "^1.8.140"
   }
 }
