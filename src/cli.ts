@@ -14,8 +14,8 @@
 // Documented deviations (no Plurimath for embedded math, `--engine`
 // accepting only parsanol) live in the command handlers and the PR.
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { ParseError, AsciiChemError } from "./errors.js";
 import { parseText } from "./parser.js";
 import { parseSmiles, writeSmiles } from "./smiles.js";
@@ -692,8 +692,21 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   return code;
 }
 
-// Entry when executed directly (node dist/cli.js …).
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Is this module the process entry? When invoked directly
+// (`node dist/cli.js …`) argv[1] is the script path; through the npm
+// bin symlink (`node_modules/.bin/asciichem` → `dist/cli.js`) argv[1]
+// is the symlink while import.meta.url is the resolved target — so
+// compare real paths, not the raw strings.
+export function isEntryPoint(argv1: string | undefined, moduleUrl: string): boolean {
+  if (argv1 === undefined) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint(process.argv[1], import.meta.url)) {
   main().then((code) => {
     process.exitCode = code;
   });
