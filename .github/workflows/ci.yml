@@ -41,6 +41,30 @@ jobs:
             || (echo "src/parg/asciichem.json drifted from the asciichem-grammar contract (artifacts/asciichem.json) — re-vendor"; exit 1)
       - run: npm test
 
+  # The installed-package smoke: build, pack the tarball, install it in
+  # a scratch project and run the bin the way users do — through the
+  # npm .bin symlink. Pins the entry-point guard: a symlink invocation
+  # must run the CLI, not silently exit.
+  installed-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Pack, install the tarball, and run the installed bin
+        run: |
+          npm pack
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/asciichem-*.tgz
+          ./node_modules/.bin/asciichem --version | grep -q '^asciichem '
+          test "$(./node_modules/.bin/asciichem convert -i 'H_2O' -t text)" = "H_2O"
+          echo "installed-package bin smoke passed"
+
   # The default job above runs the NO-ENGINE posture: the linter's
   # identity cross-check skips with a reported warning, and the
   # corpus's engine:"none" cases run; the rinchi reaction-identity

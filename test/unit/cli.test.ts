@@ -5,7 +5,11 @@
 // invocation). The corpus runner gates the corpus cases themselves;
 // these cover the same contract locally and the rest of the surface.
 import { describe, expect, it } from "vitest";
-import { runCli, type CliIo } from "../../src/cli.js";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { isEntryPoint, runCli, type CliIo } from "../../src/cli.js";
 import { Cache, ResolverRegistry, Substance } from "../../src/index.js";
 import type { Fetch } from "../../src/resolver/adapter.js";
 
@@ -384,5 +388,25 @@ describe("usage posture", () => {
     });
     expect(code).toBe(0);
     expect(out).toBe("H_2O\n");
+  });
+});
+
+describe("bin entry guard", () => {
+  it.runIf(process.platform !== "win32")("runs through the npm .bin symlink", () => {
+    const dir = mkdtempSync(join(tmpdir(), "asciichem-bin-"));
+    try {
+      const entry = join(dir, "cli.js");
+      const link = join(dir, "asciichem");
+      writeFileSync(entry, "// stub\n");
+      // npm links relative: node_modules/.bin/asciichem -> ../asciichem/dist/cli.js
+      symlinkSync("cli.js", link);
+      const moduleUrl = pathToFileURL(entry).href;
+      expect(isEntryPoint(entry, moduleUrl)).toBe(true);
+      expect(isEntryPoint(link, moduleUrl)).toBe(true);
+      expect(isEntryPoint(join(dir, "other.js"), moduleUrl)).toBe(false);
+      expect(isEntryPoint(undefined, moduleUrl)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
