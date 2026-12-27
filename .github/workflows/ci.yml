@@ -21,7 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        # Every Node line `engines.node` admits and that setup-node can
+        # install (#97): 20 and 22 (the old matrix), 24 (Krypton) and 26
+        # (Lithium) — the current LTS lines.
+        node: [20, 22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - name: Clone conformance corpus (asciichem-tests) at $CORPUS_REF
@@ -64,6 +67,42 @@ jobs:
           ./node_modules/.bin/asciichem --version | grep -q '^asciichem '
           test "$(./node_modules/.bin/asciichem convert -i 'H_2O' -t text)" = "H_2O"
           echo "installed-package bin smoke passed"
+
+  # The published-package smoke (#97): the RELEASED npm package,
+  # installed from the registry in a scratch project on every supported
+  # Node and driven through the user path — the CLI and the library,
+  # with whatever dependency versions resolve that day. A dependency
+  # that admits a Node version and fails at load turns this red the day
+  # it ships (the Ruby 4.1 wave's lutaml/parsanol cases). Nothing here
+  # is built from the checkout.
+  published-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24, 26]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the published package in a scratch project
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund asciichem
+          npm list asciichem leptris parsanol
+      - name: Smoke the published package (CLI + library)
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          ./node_modules/.bin/asciichem --version | grep -q '^asciichem '
+          test "$(./node_modules/.bin/asciichem convert -i 'H_2O' -t text)" = "H_2O"
+          cat > smoke.mjs <<'JS'
+          import { parse } from "asciichem";
+          const text = parse("2H_2 + O_2 -> 2H_2O").toText();
+          if (text !== "2H_2 + O_2 -> 2H_2O") throw new Error(`text roundtrip: ${text}`);
+          console.log(`published-package smoke passed on ${process.version}`);
+          JS
+          node smoke.mjs
 
   # The default job above runs the NO-ENGINE posture: the linter's
   # identity cross-check skips with a reported warning, and the
