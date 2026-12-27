@@ -1,0 +1,49 @@
+name: Nightly readiness
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Fresh dependency resolution on the newest Node lines (#97): the
+  # RELEASED package, installed from the registry with whatever
+  # dependency versions resolve today, driven through the user path —
+  # the CLI and the library. A dependency that ships broken turns this
+  # red the day it ships, without waiting for the next PR (the failure
+  # class the Ruby side's published-gem smoke exists for: lutaml
+  # 0.12.47 and parsanol 1.8.21.3 admitted Ruby 4.1 and failed at
+  # load). Nothing here is built from a checkout.
+  readiness:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the released package
+        run: |
+          mkdir -p "$RUNNER_TEMP/readiness" && cd "$RUNNER_TEMP/readiness"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund asciichem
+          npm list asciichem leptris parsanol
+      - name: Smoke (CLI + library)
+        working-directory: ${{ runner.temp }}/readiness
+        run: |
+          ./node_modules/.bin/asciichem --version | grep -q '^asciichem '
+          test "$(./node_modules/.bin/asciichem convert -i 'H_2O' -t text)" = "H_2O"
+          cat > smoke.mjs <<'JS'
+          import { parse } from "asciichem";
+          const formula = parse("2H_2 + O_2 -> 2H_2O");
+          if (formula.toText() !== "2H_2 + O_2 -> 2H_2O") throw new Error(`text roundtrip: ${formula.toText()}`);
+          if (formula.toSvg().length === 0) throw new Error("empty SVG");
+          if (typeof formula.toModelJSON() !== "object") throw new Error("wire JSON");
+          console.log(`nightly readiness smoke passed on ${process.version}`);
+          JS
+          node smoke.mjs
