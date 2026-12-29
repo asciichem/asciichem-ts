@@ -200,6 +200,23 @@ text ─► PARG artifact (parsanol wasm) ─► transform ─► model ─► f
 - **`src/wire/`** — the v1 JSON interchange; types vendored from
   asciichem-model via `scripts/update-model-types.sh`.
 
+## Release integrity
+
+Every release is published to npm with trusted publishing and npm
+provenance, and gets a GitHub Release on tag `v<version>` carrying:
+
+- `asciichem-<version>.tgz` — the npm package tarball, with a
+  build-provenance attestation (SLSA) generated for it
+- `sbom.cdx.json` — a CycloneDX software bill of materials of the
+  dependency set
+
+Verify the build provenance of a downloaded release tarball with the
+GitHub CLI:
+
+```sh
+gh attestation verify asciichem-<version>.tgz --repo asciichem/asciichem-ts
+```
+
 ## Development
 
 ```sh
