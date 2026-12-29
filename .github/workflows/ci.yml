@@ -156,3 +156,32 @@ jobs:
         run: npm install --no-save @plurimath/plurimath@^1.0.0
       - run: npm run typecheck
       - run: npm test
+
+  # macOS + Windows smoke legs (#101): the ubuntu matrix runs the full
+  # suite; this drives the build and the CLI on the other platforms.
+  os-smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Smoke (library + CLI)
+        shell: bash
+        run: |
+          node --input-type=module -e "
+            import { parse } from './dist/index.js';
+            const f = parse('2H_2 + O_2 -> 2H_2O');
+            if (f.toText() !== '2H_2 + O_2 -> 2H_2O') throw new Error('text roundtrip');
+            if (!f.toSvg()) throw new Error('empty svg');
+            if (typeof f.toModelJSON() !== 'object') throw new Error('wire json');
+            console.log('ts os smoke passed on', process.platform, process.version);
+          "
+          test "$(node dist/cli.js convert -i 'H_2O' -t text)" = "H_2O"
