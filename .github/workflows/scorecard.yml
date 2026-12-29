@@ -20,9 +20,6 @@ concurrency:
 
 permissions: read-all
 
-# Blocks all cache access (GitHub Actions, September 2026).
-cache-mode: none
-
 jobs:
   analysis:
     name: Scorecard analysis
