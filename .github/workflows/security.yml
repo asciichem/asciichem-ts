@@ -1,0 +1,117 @@
+name: Security scan
+
+# Scheduled dependency-vulnerability scan (#104): runs `npm audit` over
+# the production dependency set in package-lock.json every week, writes
+# a summary to the job summary, and fails when an advisory is reported.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Audit production dependencies (npm audit --omit=dev)
+        run: |
+          set +e
+          npm audit --omit=dev --json > audit.json
+          audit_status=$?
+          node --input-type=module - audit.json <<'JS'
+          import fs from "node:fs";
+
+          const cell = (value) =>
+            String(value ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          } catch (err) {
+            console.error(`Could not parse npm audit output: ${err.message}`);
+            process.exit(2);
+          }
+
+          const lines = ["## npm audit (--omit=dev)", ""];
+
+          if (report.error) {
+            lines.push(
+              `npm audit failed: ${report.error.summary ?? report.error.code ?? "unknown error"}`
+            );
+            if (report.error.detail) {
+              lines.push("", "```", String(report.error.detail), "```");
+            }
+            const out = lines.join("\n") + "\n";
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+            }
+            process.stdout.write(out);
+            process.exit(2);
+          }
+
+          const vulns = report.vulnerabilities ?? {};
+          const meta = report.metadata?.vulnerabilities ?? {};
+          const names = Object.keys(vulns).sort();
+
+          if (names.length === 0) {
+            lines.push("No advisories reported for production dependencies.");
+          } else {
+            lines.push(
+              `**${meta.total ?? names.length} package(s) with advisories**: ` +
+                `critical ${meta.critical ?? 0}, high ${meta.high ?? 0}, ` +
+                `moderate ${meta.moderate ?? 0}, low ${meta.low ?? 0}, ` +
+                `info ${meta.info ?? 0}`
+            );
+            lines.push("");
+            lines.push("| Package | Severity | Direct | Via | Fix available |");
+            lines.push("|---|---|---|---|---|");
+            for (const name of names) {
+              const v = vulns[name];
+              const via = (v.via ?? [])
+                .map((x) => (typeof x === "string" ? x : x.title ?? x.name ?? ""))
+                .filter(Boolean)
+                .join("; ");
+              const fix = v.fixAvailable
+                ? typeof v.fixAvailable === "object"
+                  ? `${v.fixAvailable.name}@${v.fixAvailable.version}`
+                  : "yes"
+                : "no";
+              lines.push(
+                `| ${cell(name)} | ${cell(v.severity ?? "unknown")} | ` +
+                  `${v.isDirect ? "yes" : "no"} | ${cell(via)} | ${cell(fix)} |`
+              );
+            }
+          }
+
+          const out = lines.join("\n") + "\n";
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+          }
+          process.stdout.write(out);
+          JS
+          summary_status=$?
+          set -e
+
+          if [ "$audit_status" -ne 0 ] || [ "$summary_status" -ne 0 ]; then
+            echo "Security scan failed (npm audit exit $audit_status, summary exit $summary_status)"
+            exit 1
+          fi
+          echo "No production dependency advisories"
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-audit-report
+          path: audit.json
+          retention-days: 14
