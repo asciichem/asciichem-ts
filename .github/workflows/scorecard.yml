@@ -1,0 +1,65 @@
+name: Scorecard
+
+# OpenSSF Scorecard supply-chain posture (#104): weekly scan of the
+# repository's security practices, results published to the Scorecard
+# API (publish_results) and uploaded to GitHub code scanning (SARIF).
+#
+# Workflow restrictions enforced by the Scorecard API when publishing
+# results (see ossf/scorecard-action README): no top-level env or
+# defaults, no workflow-level write permissions, only id-token: write
+# in the analysis job, and only actions from the approved list in that
+# job (no run steps).
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: read-all
+
+# Blocks all cache access (GitHub Actions, September 2026).
+cache-mode: none
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    # Scorecard only supports the default branch.
+    if: ${{ github.event.repository.default_branch == github.ref_name }}
+    permissions:
+      contents: read
+      actions: read
+      # Upload SARIF to GitHub code scanning.
+      security-events: write
+      # OIDC token for publishing results to api.scorecard.dev.
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Pinned to a full-length commit SHA as the action's docs require.
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif

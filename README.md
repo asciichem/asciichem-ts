@@ -1,5 +1,7 @@
 # asciichem-ts
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/asciichem/asciichem-ts/badge)](https://scorecard.dev/viewer/?uri=github.com/asciichem/asciichem-ts)
+
 TypeScript implementation of [AsciiChem](https://asciichem.org) — an
 ASCII syntax for chemistry that parses into a **semantic model**
 (atoms, bonds, isotopes, charges, reactions, electron configurations),
