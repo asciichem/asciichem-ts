@@ -1,0 +1,34 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "27 4 * * 2"
+
+permissions:
+  contents: read
+
+jobs:
+  # The shared-workload benchmark (#185): parse and parse + toText
+  # over the ten inputs every runtime pins (asciichem-ruby
+  # benchmarks/README.md), measured on a clean runner; the numbers
+  # feed the site's performance guide (guides/performance).
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run the shared-workload benchmark
+        run: |
+          node bench/workload.mjs | tee "$RUNNER_TEMP/benchmark.txt"
+          {
+            echo '### Shared workload benchmark (Node 24)'
+            echo '```'
+            cat "$RUNNER_TEMP/benchmark.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
