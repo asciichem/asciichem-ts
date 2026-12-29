@@ -1,0 +1,4 @@
+# Normalize line endings: the vendored PARG artifact is checksummed
+# byte-exactly (sha256 over the file), so checkout bytes must be
+# identical on every platform — Windows autocrlf would turn them CRLF.
+* text=auto eol=lf
