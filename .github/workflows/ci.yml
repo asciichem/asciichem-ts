@@ -35,7 +35,7 @@ jobs:
         run: git clone --depth 1 --branch "$CORPUS_REF" https://github.com/asciichem/asciichem-tests.git ../asciichem-tests
       - name: Clone model schemas (asciichem-model)
         run: git clone --depth 1 --branch "$MODEL_REF" https://github.com/asciichem/asciichem-model.git ../asciichem-model
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -58,7 +58,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -90,7 +90,7 @@ jobs:
       matrix:
         node: [20, 22, 24, 26]
     steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - name: Install the published package in a scratch project
@@ -132,7 +132,7 @@ jobs:
         run: git clone --depth 1 --branch "$CORPUS_REF" https://github.com/asciichem/asciichem-tests.git ../asciichem-tests
       - name: Clone model schemas (asciichem-model)
         run: git clone --depth 1 --branch "$MODEL_REF" https://github.com/asciichem/asciichem-model.git ../asciichem-model
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -154,7 +154,7 @@ jobs:
         run: git clone --depth 1 --branch "$CORPUS_REF" https://github.com/asciichem/asciichem-tests.git ../asciichem-tests
       - name: Clone model schemas (asciichem-model)
         run: git clone --depth 1 --branch "$MODEL_REF" https://github.com/asciichem/asciichem-model.git ../asciichem-model
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -181,7 +181,7 @@ jobs:
         os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
