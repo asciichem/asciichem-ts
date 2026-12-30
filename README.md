@@ -109,6 +109,36 @@ await registry.resolve({ value: "50-78-2", convention: "cas" });
 await citationXml(substance); // <bibitem type="dataset" ...>
 ```
 
+## Browser: the `<asciichem-formula>` custom element
+
+`asciichem/element` registers a custom element that parses and renders in the
+browser through the parsanol wasm engine — the PARG artifact is fetched and
+verified over HTTP, one engine init per page:
+
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/asciichem@1.2.27/dist/browser/asciichem-element.js"></script>
+<asciichem-formula>H_2O</asciichem-formula>
+<asciichem-formula mode="structural-svg" lang="smiles">CCO</asciichem-formula>
+<asciichem-formula mode="mathml">`K_c = 1`</asciichem-formula>
+```
+
+`npm run build:browser` builds the self-contained bundle
+(`dist/browser/asciichem-element.js`: the runtime + parsanol wasm loader +
+artifact, ~5.8 MB, one file); with a bundler, `import "asciichem/element"`.
+
+| attribute | values | default |
+|---|---|---|
+| `mode` | `svg`, `structural-svg`, `mathml`, `html`, `latex`, `text` | `svg` |
+| `lang` | `asciichem`, `smiles`, `molfile` | `asciichem` |
+| `artifact-url` | URL of the PARG artifact JSON | the artifact shipped with the build |
+
+The element's text content is the source; it re-renders when the content or an
+attribute changes (MutationObserver + observedAttributes), renders inside a
+Shadow DOM, paints a readable error for invalid sources, and dispatches a
+`rendered` CustomEvent (`detail: { mode, lang }`). The module is SSR-safe
+(importing it in Node touches no DOM API). `defineAsciiChemElement(tag)`
+registers a custom tag name.
+
 ## Conformance claim
 
 Verified in CI against the [asciichem-tests](https://github.com/asciichem/asciichem-tests)
