@@ -409,12 +409,15 @@ function adaptArrow(node: unknown): { kind: string; above?: string; below?: stri
   };
 }
 
-// A matched condition with empty text captures as ""; an unmatched
-// condition is absent.
+// A matched condition with empty text (the grammar's `until "]"`
+// produces no text on `[]`) is absent — the reference's
+// condition_text treats the empty capture as nil, so `[k][]` is the
+// above condition alone.
 function adaptCondition(node: unknown): string | undefined {
   const condition = unwrapKey(node, "condition");
   if (!condition) return undefined;
-  return slice(condition["text"]) ?? "";
+  const text = slice(condition["text"]);
+  return text === undefined || text === "" ? undefined : text;
 }
 
 function adaptReaction(node: ShapeNode): unknown {

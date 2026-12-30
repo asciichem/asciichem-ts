@@ -179,13 +179,13 @@ export class TextFormatter implements Visitor<string> {
     const parts = ["spectrum"];
     if (spectrum.technique !== undefined) parts.push(`[${spectrum.technique}]`);
     const params = Object.entries(spectrum.params)
-      .map(([k, v]) => `${k}=${v}`)
+      .map(([k, v]) => `${k}=${v ?? ""}`)
       .join(",");
     if (params !== "") parts.push(`(${params})`);
     if (spectrum.peaks.length > 0) {
       const body = spectrum.peaks
         .map((peak) => {
-          let line = `${peak.position}: ${peak.intensity}`;
+          let line = `${peak.position ?? ""}: ${peak.intensity ?? ""}`;
           if (peak.multiplicity !== undefined) line += ` ${peak.multiplicity}`;
           if (peak.assignment !== undefined) line += ` "${peak.assignment}"`;
           return line;
@@ -254,8 +254,13 @@ export class TextFormatter implements Visitor<string> {
     let arrow = reaction.arrowAscii;
     const conds = reaction.conditions;
     if (conds) {
-      if (conds.above !== undefined) arrow += `[${conds.above}]`;
-      if (conds.below !== undefined) arrow += `[${conds.below}]`;
+      if (conds.below !== undefined) {
+        // Below-only keeps the empty above bracket: a single [below]
+        // bracket parses as the above condition.
+        arrow += `[${conds.above ?? ""}][${conds.below}]`;
+      } else if (conds.above !== undefined) {
+        arrow += `[${conds.above}]`;
+      }
     }
     return arrow;
   }
