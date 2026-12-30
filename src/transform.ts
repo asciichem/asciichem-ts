@@ -422,14 +422,26 @@ function buildCascade(c: CascadeCapture): ReactionCascade {
 
 // -- beyond-formulas builders (parse raw body strings) -------------------
 
-function parseParams(str: string | undefined): Record<string, string> {
-  const params: Record<string, string> = {};
+// The parameter map: pairs trimmed, split at the FIRST `=` (the value
+// keeps any further `=`), keys trimmed, empty keys skipped. A pair
+// without `=` keeps an undefined value (the reference's nil), while
+// `k=` keeps the empty string.
+function parseParams(str: string | undefined): Record<string, string | undefined> {
+  const params: Record<string, string | undefined> = {};
   if (!str) return params;
-  for (const pair of str.split(",")) {
-    const [key, value] = pair.trim().split("=", 2);
-    if (key) params[key] = value?.trim() ?? "";
+  for (const raw of str.split(",")) {
+    const pair = raw.trim();
+    const eq = pair.indexOf("=");
+    const key = (eq === -1 ? pair : pair.slice(0, eq)).trim();
+    if (!key) continue;
+    params[key] = eq === -1 ? undefined : pair.slice(eq + 1).trim();
   }
   return params;
+}
+
+function trimmed(s: string | null | undefined): string | undefined {
+  const t = s?.trim();
+  return t !== undefined && t.length > 0 ? t : undefined;
 }
 
 function buildCrystal(c: RawCapture): Crystal {
@@ -437,25 +449,27 @@ function buildCrystal(c: RawCapture): Crystal {
   const atoms = parseCrystalAtoms(c.body as string | undefined);
   // The cell parameters keep the authored strings (the RS
   // authoritative model keeps the raw captures; the wire cast is the
-  // wire layer's job).
+  // wire layer's job). An empty value (`a=`) stays as "", an absent
+  // pair is undefined.
   return new Crystal(
-    nonEmpty(c.name as string | undefined),
-    nonEmpty(params["a"]),
-    nonEmpty(params["b"]),
-    nonEmpty(params["c"]),
-    nonEmpty(params["alpha"]),
-    nonEmpty(params["beta"]),
-    nonEmpty(params["gamma"]),
+    trimmed(c.name as string | undefined),
+    params["a"],
+    params["b"],
+    params["c"],
+    params["alpha"],
+    params["beta"],
+    params["gamma"],
     params["sg"],
     atoms,
   );
 }
 
 function parseCrystalAtoms(body: string | undefined): Atom[] {
-  if (!body) return [];
+  const source = body?.trim();
+  if (!source) return [];
   let captures;
   try {
-    captures = parseFormulaCaptures(body);
+    captures = parseFormulaCaptures(source);
   } catch (error) {
     if (error instanceof PargSyntaxError) {
       throw new ParseError(error.message, error.location);
@@ -483,7 +497,14 @@ function buildSpectrum(c: RawCapture): Spectrum {
       peaks.push(parsePeak(line));
     }
   }
-  return new Spectrum(nonEmpty(c.type as string | undefined), parseParams(c.params as string | undefined), peaks);
+  // Spectrum params keep the authored key even without a value; a
+  // pair without `=` reads as the empty string (the reference's nil
+  // renders `k=`).
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parseParams(c.params as string | undefined))) {
+    params[key] = value ?? "";
+  }
+  return new Spectrum(trimmed(c.type as string | undefined), params, peaks);
 }
 
 function parsePeak(line: string): SpectrumPeak {
@@ -499,13 +520,19 @@ function parsePeak(line: string): SpectrumPeak {
 }
 
 function buildCalculation(c: RawCapture): Calculation {
-  const params = nonEmpty(c.params as string | undefined);
+  const params = trimmed(c.params as string | undefined);
   let method: string | undefined;
   let basis: string | undefined;
   if (params) {
-    const parts = params.split("/", 2);
-    method = parts[0]?.trim();
-    basis = parts[1]?.trim();
+    // Split at the FIRST `/`: the basis keeps any further `/`, and an
+    // empty side stays as "" (the reference's `calc(/)`).
+    const slash = params.indexOf("/");
+    if (slash === -1) {
+      method = params.trim();
+    } else {
+      method = params.slice(0, slash).trim();
+      basis = params.slice(slash + 1).trim();
+    }
   }
   const body = c.body as string | undefined;
   const properties: CalculationProperty[] = [];
@@ -515,9 +542,9 @@ function buildCalculation(c: RawCapture): Calculation {
       line = line.trim();
       if (!line) continue;
       const [key, rest] = splitOnce(line, ":");
-      if (!key) continue;
-      const tokens = rest?.trim().split(/\s+/) ?? [];
-      properties.push(new CalculationProperty(key.trim(), tokens[0], tokens[1]));
+      if (rest === undefined) continue;
+      const tokens = rest.trim() === "" ? [] : rest.trim().split(/\s+/);
+      properties.push(new CalculationProperty(key!.trim(), tokens[0] ?? "", tokens[1]));
     }
   }
   return new Calculation(method, basis, properties);
@@ -538,7 +565,7 @@ function buildZMatrix(c: RawCapture): ZMatrix {
 }
 
 function buildMechanism(c: RawCapture): Mechanism {
-  const body = c.body as string | undefined;
+  const body = (c.body as string | undefined)?.trim();
   const steps: MechanismStep[] = [];
   const spectators: string[] = [];
   if (body) {
@@ -547,12 +574,15 @@ function buildMechanism(c: RawCapture): Mechanism {
       line = line.trim();
       if (!line) continue;
       const [key, value] = splitOnce(line, ":");
-      if (!key || value === undefined) continue;
-      if (key.trim() === "spectator") {
-        spectators.push(...value.trim().split(/\s+/));
+      if (value === undefined) continue;
+      const label = key!.trim();
+      if (label === "spectator") {
+        for (const token of value.trim().split(/\s+/)) {
+          if (token) spectators.push(token);
+        }
       } else {
-        const { reaction, flows } = splitMechanismStep(key.trim(), value.trim());
-        steps.push(new MechanismStep(key.trim(), reaction, flows));
+        const { reaction, flows } = splitMechanismStep(label, value.trim());
+        steps.push(new MechanismStep(label, reaction, flows));
       }
     }
   }
@@ -561,12 +591,18 @@ function buildMechanism(c: RawCapture): Mechanism {
 
 // A step value is its reaction, optionally followed by
 // `| flow: SOURCE > TARGET` clauses (semicolon-separated). Unknown
-// clause kinds are rejected, never dropped.
+// clause kinds are rejected, never dropped. Trailing empty clauses
+// (`A |`) drop like Ruby's String#split; an interior empty clause is
+// rejected as unknown.
 function splitMechanismStep(
   label: string,
   value: string,
 ): { reaction: string; flows: MechanismFlow[] } {
-  const [reaction, ...clauses] = value.split("|").map((part) => part.trim());
+  const raw = value.split("|");
+  while (raw.length > 0 && raw[raw.length - 1] === "") raw.pop();
+  const parts = raw.map((part) => part.trim());
+  const reaction = parts[0] ?? "";
+  const clauses = parts.slice(1);
   const flows: MechanismFlow[] = [];
   for (const clause of clauses) {
     const colon = clause.indexOf(":");
