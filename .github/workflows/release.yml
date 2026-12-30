@@ -75,6 +75,18 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: asciichem-*.tgz
+      - name: Export SLSA provenance (intoto.jsonl)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          tgz="asciichem-${VERSION}.tgz"
+          digest="sha256:$(sha256sum "$tgz" | cut -d' ' -f1)"
+          out="asciichem-${VERSION}.tgz.intoto.jsonl"
+          gh api "repos/${GITHUB_REPOSITORY}/attestations/${digest}" \
+            --jq '.attestations[].bundle.dsseEnvelope.payload' \
+            | head -n 1 | base64 -d > "$out"
+          jq -e '.predicateType and .subject' "$out" > /dev/null
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,9 +108,9 @@ jobs:
           EOF
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$tag" --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
-            gh release upload "$tag" asciichem-*.tgz sbom.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" asciichem-*.tgz sbom.cdx.json asciichem-*.tgz.intoto.jsonl --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" asciichem-*.tgz sbom.cdx.json \
+            gh release create "$tag" asciichem-*.tgz sbom.cdx.json asciichem-*.tgz.intoto.jsonl \
               --title "$tag" \
               --notes-file release-notes.md \
               --target "$(git rev-parse HEAD)" \
