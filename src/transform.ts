@@ -514,9 +514,15 @@ function parsePeak(line: string): SpectrumPeak {
     assignment = quoted[1];
     line = line.replace(/"[^"]*"/, "").trim();
   }
-  const [position, rest] = splitOnce(line, ":");
-  const tokens = rest?.trim().split(/\s+/) ?? [];
-  return new SpectrumPeak(position?.trim(), tokens[0], tokens[1], assignment);
+  // The reference splits the remaining line at its first `:`; when the
+  // quoted assignment consumed the only colon, the whole remainder is
+  // the position and there is no intensity
+  // (`spectrum[ir]{3300": 100 "O-H}` -> position `3300O-H`).
+  const sep = line.indexOf(":");
+  const position = sep === -1 ? line : line.slice(0, sep);
+  const restText = sep === -1 ? "" : line.slice(sep + 1).trim();
+  const tokens = restText === "" ? [] : restText.split(/\s+/);
+  return new SpectrumPeak(position.trim(), tokens[0], tokens[1], assignment);
 }
 
 function buildCalculation(c: RawCapture): Calculation {
