@@ -41,7 +41,8 @@ registerRenderer<string>("cml", (node) => {
 
 export { parseText as parse } from "./parser.js";
 export { fromModelJSON } from "./wire/from-wire.js";
-export { ParseError, AsciiChemError } from "./errors.js";
+export { ParseError, AsciiChemError, LimitError } from "./errors.js";
+export { MAX_INPUT_BYTES, MAX_NESTING_DEPTH, checkLimits, nestingDepth } from "./limits.js";
 export * from "./model.js";
 export type * as Wire from "./wire/types.js";
 export { TextFormatter } from "./formatter/text.js";

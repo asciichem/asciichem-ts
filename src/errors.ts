@@ -22,3 +22,9 @@ export class ParseError extends AsciiChemError {
     this.location = location;
   }
 }
+
+/** The input exceeded a resource limit (size or nesting depth) before
+ * parsing (asciichem-rs#144). A ParseError subclass so every parse-error
+ * path reports it as usual, while callers that care can catch
+ * LimitError specifically. */
+export class LimitError extends ParseError {}

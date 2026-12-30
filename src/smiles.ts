@@ -4,6 +4,7 @@
 // bonded ring closures the digit form cannot carry.
 import { Atom, Bond, BondKind, Formula, Molecule, Node } from "./model.js";
 import { ParseError } from "./errors.js";
+import { checkLimits } from "./limits.js";
 import { buildGraph, linearize, Edge } from "./structure.js";
 import { aromaticRings, hydrogenValenceSum, implicitHydrogens } from "./perception.js";
 
@@ -11,6 +12,7 @@ const ORGANIC = ["Cl", "Br", "B", "C", "N", "O", "P", "S", "F", "I"];
 const AROMATIC = ["se", "as", "b", "c", "n", "o", "p", "s"];
 
 export function parseSmiles(smiles: string): Formula {
+  checkLimits(smiles, { nesting: false });
   const p = new SmilesParser(smiles);
   return p.parse();
 }
