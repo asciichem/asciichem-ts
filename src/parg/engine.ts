@@ -503,9 +503,25 @@ function adaptMechanism(node: ShapeNode): unknown {
 // The grammar skips leading whitespace but not trailing; the capture
 // contract expects both sides skipped — strip exactly the ASCII
 // whitespace class before parsing, as the reference PargEngine does
-// with Ruby's #strip.
+// with Ruby's #strip. Index scan rather than an anchored regex over
+// the whole input (CodeQL js/polynomial-redos on the `+` quantifier).
+function isAsciiWhitespace(code: number): boolean {
+  return (
+    code === 0x20 || // space
+    code === 0x09 || // tab
+    code === 0x0a || // LF
+    code === 0x0d || // CR
+    code === 0x0c || // FF
+    code === 0x0b //   VT
+  );
+}
+
 function stripWhitespace(input: string): string {
-  return input.replace(/^[ \t\r\n\f\v]+/, "").replace(/[ \t\r\n\f\v]+$/, "");
+  let start = 0;
+  let end = input.length;
+  while (start < end && isAsciiWhitespace(input.charCodeAt(start))) start += 1;
+  while (end > start && isAsciiWhitespace(input.charCodeAt(end - 1))) end -= 1;
+  return input.slice(start, end);
 }
 
 // Parse to the capture shapes transform.ts consumes. Throws
