@@ -5,8 +5,7 @@ on:
     - cron: "23 3 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: read-all
 
 jobs:
   # Fresh dependency resolution on the newest Node lines (#97): the
@@ -19,12 +18,14 @@ jobs:
   # load). Nothing here is built from a checkout.
   readiness:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         node: [24, 26]
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
       - name: Install the released package
