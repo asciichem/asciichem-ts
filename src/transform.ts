@@ -29,8 +29,17 @@ import {
   MoleculeMeta,
   MoleculeProperty,
   Name,
+  NucleicAcid,
+  NucleicBase,
+  NucleicDirection,
+  NucleicKind,
   Node,
   ArrowKind,
+  Peptide,
+  PeptideDirection,
+  PeptideResidue,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   ReactionConditions,
@@ -135,7 +144,16 @@ interface SimpleCapture {
   source?: string;
 }
 type RawCapture = {
-  kind: "crystal" | "spectrum" | "calculation" | "zmatrix" | "mechanism" | "electron-config";
+  kind:
+    | "crystal"
+    | "spectrum"
+    | "calculation"
+    | "zmatrix"
+    | "mechanism"
+    | "electron-config"
+    | "polymer"
+    | "peptide"
+    | "nucleic";
   [key: string]: unknown;
 };
 
@@ -195,6 +213,12 @@ function buildNode(capture: unknown): Node {
       return buildZMatrix(c as never as RawCapture);
     case "mechanism":
       return buildMechanism(c as never as RawCapture);
+    case "polymer":
+      return buildPolymer(c as never as RawCapture);
+    case "peptide":
+      return buildPeptide(c as never as RawCapture);
+    case "nucleic":
+      return buildNucleic(c as never as RawCapture);
     default:
       throw new ParseError(`unknown capture kind: ${String(c.kind)}`);
   }
@@ -700,4 +724,283 @@ function validateColonLines(body: string, what: string): void {
 function splitOnce(s: string, sep: string): [string | undefined, string | undefined] {
   const i = s.indexOf(sep);
   return i === -1 ? [undefined, undefined] : [s.slice(0, i), s.slice(i + 1)];
+}
+
+// -- polymers and biologics (grammar v0.14.0) ---------------------------
+
+// The Ruby BuilderHelpers#strip_value: nil, an empty array, or an
+// empty/whitespace-only string all collapse to undefined.
+function stripCaptureValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (Array.isArray(value) && value.length === 0) return undefined;
+  const s = String(value).trim();
+  return s === "" ? undefined : s;
+}
+
+// `key=value` params over a fixed key set (polymers and biologics):
+// trimmed, authored order kept, every value required. An unknown key
+// is a ParseError — never silently dropped.
+function parseNamedParams(
+  str: string | undefined,
+  kind: string,
+  allowed: readonly string[],
+): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (!str) return params;
+  for (const pair of str.split(",")) {
+    const text = pair.trim();
+    if (text === "") continue;
+    const eq = text.indexOf("=");
+    const key = (eq === -1 ? text : text.slice(0, eq)).trim();
+    const value = eq === -1 ? undefined : text.slice(eq + 1);
+    if (key === "" || value === undefined) {
+      throw new ParseError(`${kind} parameter ${JSON.stringify(text)} must be written as key=value`);
+    }
+    if (!allowed.includes(key)) {
+      throw new ParseError(
+        `${kind} parameter ${JSON.stringify(key)} is not supported (allowed: ${allowed.join(", ")})`,
+      );
+    }
+    const trimmedValue = value.trim();
+    if (trimmedValue === "") {
+      throw new ParseError(`${kind} parameter ${JSON.stringify(key)} has an empty value`);
+    }
+    params[key] = trimmedValue;
+  }
+  return params;
+}
+
+const POLYMER_ALLOWED_PARAMS = ["n", "head", "tail", "dispersity", "tacticity", "type", "ratio"] as const;
+const POLYMER_BLOCK_PATTERN = /^block(?:\[([^\]]*)\])?(?:\(([^)]*)\))?\{([\s\S]*)\}$/;
+const POLYMER_BLOCK_SEPARATOR = " . ";
+
+function buildPolymer(c: RawCapture): Polymer {
+  const name = stripCaptureValue(c.name);
+  const params = parseNamedParams(stripCaptureValue(c.params), "polymer", POLYMER_ALLOWED_PARAMS);
+  const body = stripCaptureValue(c.body);
+  return new Polymer(name, params, parsePolymerBlocks(body));
+}
+
+function parsePolymerBlocks(body: string | undefined): PolymerBlock[] {
+  if (body === undefined) {
+    throw new ParseError("polymer body is required: give a repeat unit or block[...] list");
+  }
+  if (body.startsWith("block")) return parsePolymerBlockList(body);
+  return [new PolymerBlock(undefined, undefined, repeatUnitNodes(body))];
+}
+
+function repeatUnitNodes(body: string): Node[] {
+  if (body === "") throw new ParseError("polymer repeat unit is empty");
+  let captures;
+  try {
+    captures = parseFormulaCaptures(body);
+  } catch (error) {
+    if (error instanceof PargSyntaxError) throw new ParseError(error.message, error.location);
+    throw error;
+  }
+  return buildFormula(captures).nodes;
+}
+
+function parsePolymerBlockList(body: string): PolymerBlock[] {
+  return splitPolymerBlocks(body).map(parsePolymerBlock);
+}
+
+// Split the block list on the ` . ` connective only at brace depth 0,
+// so a repeat unit's own braces never split a block.
+function splitPolymerBlocks(body: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let index = 0;
+  while (index < body.length) {
+    const char = body[index];
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+    } else if (
+      depth === 0 &&
+      body.slice(index, index + POLYMER_BLOCK_SEPARATOR.length) === POLYMER_BLOCK_SEPARATOR
+    ) {
+      parts.push(body.slice(start, index).trim());
+      index += POLYMER_BLOCK_SEPARATOR.length;
+      start = index;
+      continue;
+    }
+    index += 1;
+  }
+  parts.push(body.slice(start).trim());
+  if (parts.some((part) => part === "")) {
+    throw new ParseError("polymer block list has an empty block");
+  }
+  return parts;
+}
+
+function parsePolymerBlock(part: string): PolymerBlock {
+  const match = POLYMER_BLOCK_PATTERN.exec(part);
+  if (!match) {
+    throw new ParseError(
+      `malformed polymer block ${JSON.stringify(part)} (expected block[NAME](n=COUNT){REPEAT UNIT})`,
+    );
+  }
+  return new PolymerBlock(
+    stripCaptureValue(match[1]),
+    parsePolymerBlockCount(match[2]),
+    repeatUnitNodes(match[3].trim()),
+  );
+}
+
+// Block params: only `n=<count>` is supported (the linter validates
+// the count value); any other key is rejected.
+function parsePolymerBlockCount(str: string | undefined): string | undefined {
+  const s = stripCaptureValue(str);
+  if (s === undefined) return undefined;
+  let count: string | undefined;
+  for (const [key, value] of Object.entries(parseParams(s))) {
+    if (key !== "n") {
+      throw new ParseError(`polymer block parameter ${JSON.stringify(key)} is not supported (allowed: n)`);
+    }
+    if (value === undefined || value === "") {
+      throw new ParseError('polymer block parameter "n" has no value');
+    }
+    count = value;
+  }
+  return count;
+}
+
+const PEPTIDE_ALLOWED_PARAMS = ["direction", "N", "C"] as const;
+
+function buildPeptide(c: RawCapture): Peptide {
+  const name = stripCaptureValue(c.name);
+  const params = parseNamedParams(stripCaptureValue(c.params), "peptide", PEPTIDE_ALLOWED_PARAMS);
+  const rawDirection = params["direction"] ?? Peptide.DEFAULT_DIRECTION;
+  if (!(Peptide.DIRECTIONS as readonly string[]).includes(rawDirection)) {
+    throw new ParseError(
+      `peptide direction ${JSON.stringify(rawDirection)} is not supported ` +
+        `(allowed: ${Peptide.DIRECTIONS.join(", ")})`,
+    );
+  }
+  const direction = rawDirection as PeptideDirection;
+  return new Peptide(name, direction, params["N"], params["C"], parsePeptideResidues(stripCaptureValue(c.body)));
+}
+
+function parsePeptideResidues(str: string | undefined): PeptideResidue[] {
+  if (str === undefined) {
+    throw new ParseError("peptide body is required: give a residue sequence");
+  }
+  const residues: PeptideResidue[] = [];
+  let pendingPrefix: string | undefined;
+  const tokens = str.split("-");
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index].trim();
+    if (token === "") {
+      throw new ParseError(`peptide sequence has an empty residue token (position ${index + 1})`);
+    }
+    pendingPrefix = consumePeptideToken(token, residues, pendingPrefix);
+  }
+  if (pendingPrefix !== undefined) {
+    throw new ParseError(`peptide residue modifier ${JSON.stringify(pendingPrefix)} has no residue`);
+  }
+  if (residues.length === 0) throw new ParseError("peptide sequence is empty");
+  return residues;
+}
+
+function consumePeptideToken(
+  token: string,
+  residues: PeptideResidue[],
+  pendingPrefix: string | undefined,
+): string | undefined {
+  if (Peptide.RESIDUE_CODES.includes(token)) {
+    residues.push(new PeptideResidue(token, pendingPrefix));
+    return undefined;
+  }
+  if (Peptide.PREFIX_MODIFIERS.includes(token)) {
+    if (pendingPrefix !== undefined) {
+      throw new ParseError(
+        `peptide residue modifier ${JSON.stringify(pendingPrefix)} has no residue before ${JSON.stringify(token)}`,
+      );
+    }
+    return token;
+  }
+  if (Peptide.SUFFIX_MODIFIERS.includes(token)) {
+    attachPeptideSuffix(residues, token);
+    return pendingPrefix;
+  }
+  throw new ParseError(
+    `unknown peptide residue ${JSON.stringify(token)} (expected a three-letter IUPAC code such as Ala, Gly, Ser, ` +
+      `or a modifier ${[...Peptide.PREFIX_MODIFIERS, ...Peptide.SUFFIX_MODIFIERS].join(", ")})`,
+  );
+}
+
+function attachPeptideSuffix(residues: PeptideResidue[], token: string): void {
+  const previous = residues[residues.length - 1];
+  if (previous === undefined) {
+    throw new ParseError(`peptide suffix modifier ${JSON.stringify(token)} has no preceding residue`);
+  }
+  if (previous.modification !== undefined) {
+    throw new ParseError(
+      `peptide residue ${previous.code} already carries modification ` +
+        `${JSON.stringify(previous.modification)}; cannot also attach suffix ${JSON.stringify(token)}`,
+    );
+  }
+  previous.modification = token;
+}
+
+const NUCLEIC_ALLOWED_PARAMS = ["direction", "N", "C"] as const;
+const NUCLEIC_TOKEN_PATTERN = /^([ACGTU])(?:\(([^()]+)\))?$/;
+
+function buildNucleic(c: RawCapture): NucleicAcid {
+  const name = stripCaptureValue(c.name);
+  const params = parseNamedParams(stripCaptureValue(c.params), "nucleic", NUCLEIC_ALLOWED_PARAMS);
+  const rawDirection = params["direction"] ?? NucleicAcid.DEFAULT_DIRECTION;
+  if (!(NucleicAcid.DIRECTIONS as readonly string[]).includes(rawDirection)) {
+    throw new ParseError(
+      `nucleic direction ${JSON.stringify(rawDirection)} is not supported ` +
+        `(allowed: ${NucleicAcid.DIRECTIONS.join(", ")})`,
+    );
+  }
+  const direction = rawDirection as NucleicDirection;
+  const bases = parseNucleicBases(stripCaptureValue(c.body));
+  const kind = NucleicAcid.inferKind(name, bases.map((base) => base.code));
+  validateNucleicBases(bases, kind, name);
+  return new NucleicAcid(name, kind, direction, params["N"], params["C"], bases);
+}
+
+function parseNucleicBases(str: string | undefined): NucleicBase[] {
+  if (str === undefined) {
+    throw new ParseError("nucleic body is required: give a base sequence");
+  }
+  const bases = str.split("-").map((raw, index) => parseNucleicBase(raw.trim(), index));
+  if (bases.length === 0) throw new ParseError("nucleic acid sequence is empty");
+  return bases;
+}
+
+function parseNucleicBase(token: string, index: number): NucleicBase {
+  if (token === "") {
+    throw new ParseError(`nucleic acid sequence has an empty base token (position ${index + 1})`);
+  }
+  const match = NUCLEIC_TOKEN_PATTERN.exec(token);
+  if (!match) {
+    throw new ParseError(
+      `invalid nucleic acid base token ${JSON.stringify(token)} ` +
+        "(expected A, C, G, T or U, optionally with a modification such as C(m6A))",
+    );
+  }
+  let modification: string | undefined = match[2]?.trim();
+  if (modification === "") modification = undefined;
+  return new NucleicBase(match[1], modification);
+}
+
+function validateNucleicBases(bases: NucleicBase[], kind: NucleicKind, name: string | undefined): void {
+  for (const base of bases) {
+    if (NucleicAcid.baseAllowed(kind, base.code)) continue;
+    const allowed = NucleicAcid.BASES[kind].join(", ");
+    const label = name !== undefined ? `nucleic[${name}]` : "nucleic";
+    if (base.code === NucleicAcid.OTHER_BASE[kind]) {
+      throw new ParseError(
+        `${label} does not accept base ${base.code} (mixed alphabets: ${kind} accepts ${allowed})`,
+      );
+    }
+    throw new ParseError(`${label} has invalid base ${JSON.stringify(base.code)} (allowed: ${allowed})`);
+  }
 }

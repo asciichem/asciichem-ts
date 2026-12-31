@@ -23,17 +23,21 @@
 // The aci: extension namespace carries what CML's standard wire does
 // not (oxidation state, Lewis markers, electron configuration, embedded
 // math, free-form text, mechanism, crystal, spectrum, z-matrix,
-// calculation, group structure) — three channels, one per scope:
+// calculation, polymer, peptide, nucleic-acid, group structure) —
+// three channels, one per scope:
 //
 // - **Atom attributes** — `aci:<wire_name>` attributes on `<atom>`
 //   (`oxidationState`, `lonePairs`, `radicalElectrons`, `ringClosures`).
 // - **Top-level elements** — `<aci:<name> position="N">text</…>`
 //   children of `<cml>` (ElectronConfiguration, EmbeddedMath, Text,
-//   Mechanism, Crystal, Spectrum, Calculation, ZMatrix); `position`
-//   preserves formula node order. The wire format for each is the
-//   canonical text render — round-trip-safe by construction (the Text
-//   formatter is the canonicaliser), the reference TopLevel channel's
-//   exact contract.
+//   Mechanism, Crystal, Spectrum, Calculation, ZMatrix, Polymer,
+//   Peptide, NucleicAcid); `position` preserves formula node order.
+//   The wire format for each is the canonical text render —
+//   round-trip-safe by construction (the Text formatter is the
+//   canonicaliser), the reference TopLevel channel's exact contract.
+//   CML has a native `<polymer>` element, but the wire carries no
+//   polymer classes, so all three ride `aci:polymer`, `aci:peptide`,
+//   `aci:nucleic-acid` (asciichem-ruby#353).
 // - **Molecule groups** — `<aci:group multiplicity="N" bracket="X"
 //   atomRefs="a1 a2"/>` children of `<molecule>`.
 //
@@ -60,6 +64,9 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
   Reaction,
   ReactionCascade,
   ReactionConditions,
@@ -141,6 +148,9 @@ const TOP_LEVEL_ELEMENTS = [
   "calculation",
   "zmatrix",
   "adduct",
+  "polymer",
+  "peptide",
+  "nucleic-acid",
 ];
 
 // Group brackets on the wire (the model stores the same names).
@@ -329,6 +339,9 @@ function topLevelPayload(node: Node): { element: string; content: string } {
   if (node instanceof Spectrum) return { element: "spectrum", content: node.toText() };
   if (node instanceof Calculation) return { element: "calculation", content: node.toText() };
   if (node instanceof ZMatrix) return { element: "zmatrix", content: node.toText() };
+  if (node instanceof Polymer) return { element: "polymer", content: node.toText() };
+  if (node instanceof Peptide) return { element: "peptide", content: node.toText() };
+  if (node instanceof NucleicAcid) return { element: "nucleic-acid", content: node.toText() };
   if (node instanceof Text) return { element: "text", content: `"${node.content}"` };
   if (node instanceof Adduct) {
     // The aci:text channel: the canonical text render re-parses on

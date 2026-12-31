@@ -19,7 +19,11 @@ import {
   Mechanism,
   Molecule,
   Name,
+  NucleicAcid,
   Node,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   Spectrum,
@@ -45,6 +49,9 @@ import type {
   Mechanism as WireMechanism,
   Molecule as WireMolecule,
   Name as WireName,
+  NucleicAcid as WireNucleicAcid,
+  Peptide as WirePeptide,
+  Polymer as WirePolymer,
   Reaction as WireReaction,
   ReactionCascade as WireReactionCascade,
   Spectrum as WireSpectrum,
@@ -321,6 +328,70 @@ class ToWireVisitor implements Visitor<WireNode> {
     }
     return wire;
   }
+
+  // -- polymers and biologics (asciichem-ruby#353) ----------------------
+
+  visitPolymer(node: Polymer): WireNode {
+    const params = node.params ?? {};
+    const wire: Writable<WirePolymer> = {
+      type: "polymer",
+      ...(node.name !== undefined ? { name: node.name } : {}),
+      ...(Object.keys(params).length > 0
+        ? {
+            params: Object.fromEntries(
+              Object.entries(params).map(([key, value]) => [key, String(value)]),
+            ) as WirePolymer["params"],
+          }
+        : {}),
+      blocks: node.blocks.map(polymerBlockToWire),
+    };
+    return wire;
+  }
+
+  visitPolymerBlock(node: PolymerBlock): WireNode {
+    // Polymer blocks are never standalone wire nodes; they ride inside
+    // the polymer's blocks array.
+    return polymerBlockToWire(node) as unknown as WireNode;
+  }
+
+  visitPeptide(node: Peptide): WireNode {
+    const wire: Writable<WirePeptide> = {
+      type: "peptide",
+      ...(node.name !== undefined ? { name: node.name } : {}),
+      direction: node.direction,
+      ...(node.nCap !== undefined ? { N: node.nCap } : {}),
+      ...(node.cCap !== undefined ? { C: node.cCap } : {}),
+      residues: node.residues.map((residue) => ({
+        code: residue.code,
+        ...(residue.modification !== undefined ? { modification: residue.modification } : {}),
+      })),
+    };
+    return wire;
+  }
+
+  visitNucleicAcid(node: NucleicAcid): WireNode {
+    const wire: Writable<WireNucleicAcid> = {
+      type: "nucleic-acid",
+      ...(node.name !== undefined ? { name: node.name } : {}),
+      kind: node.kind,
+      direction: node.direction,
+      ...(node.nCap !== undefined ? { N: node.nCap } : {}),
+      ...(node.cCap !== undefined ? { C: node.cCap } : {}),
+      bases: node.bases.map((base) => ({
+        code: base.code,
+        ...(base.modification !== undefined ? { modification: base.modification } : {}),
+      })),
+    };
+    return wire;
+  }
+}
+
+function polymerBlockToWire(block: PolymerBlock): WirePolymer["blocks"][number] {
+  return {
+    ...(block.name !== undefined ? { name: block.name } : {}),
+    ...(block.count !== undefined ? { count: block.count } : {}),
+    nodes: block.nodes.map((child) => child.toModelJSON()) as unknown as WirePolymer["blocks"][number]["nodes"],
+  };
 }
 
 // Mechanism bodies hold raw capture strings (round-trip fidelity); the

@@ -18,6 +18,10 @@ import {
   MechanismStep,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   ReactionTerm,
@@ -28,6 +32,7 @@ import {
   ZMatrix,
   registerRenderer,
   PHASE_SPELLINGS,
+  POLYMER_PARAM_ORDER,
 } from "../model.js";
 import { STATE_GLYPHS } from "../model.js";
 import { bondKinds, type KekuleKind } from "../kekule.js";
@@ -262,6 +267,73 @@ export class TextFormatter implements Visitor<string> {
     return parts.join("");
   }
 
+  // -- polymers and biologics (asciichem-ruby#353) ----------------------
+
+  visitPolymer(polymer: Polymer): string {
+    const parts = ["polymer"];
+    if (polymer.name !== undefined) parts.push(`[${polymer.name}]`);
+    const params = this.polymerParamPairs(polymer).map(([key, value]) => `${key}=${value}`);
+    if (params.length > 0) parts.push(`(${params.join(",")})`);
+    parts.push(`{${this.polymerBodyText(polymer)}}`);
+    return parts.join("");
+  }
+
+  // A block renders its own `block[NAME](n=COUNT){BODY}` form when
+  // named or counted; a polymer whose single block is plain emits the
+  // repeat unit directly (see polymerBodyText).
+  visitPolymerBlock(block: PolymerBlock): string {
+    const parts = ["block"];
+    if (block.name !== undefined) parts.push(`[${block.name}]`);
+    if (block.count !== undefined) parts.push(`(n=${block.count})`);
+    parts.push(`{${this.renderBlockNodes(block)}}`);
+    return parts.join("");
+  }
+
+  visitPeptide(peptide: Peptide): string {
+    const params = [`direction=${peptide.direction}`];
+    if (peptide.nCap !== undefined) params.push(`N=${peptide.nCap}`);
+    if (peptide.cCap !== undefined) params.push(`C=${peptide.cCap}`);
+    const residues = peptide.residues.map((residue) => Peptide.residueLabel(residue));
+    return `${namedPrefix("peptide", peptide.name)}(${params.join(",")}){${residues.join("-")}}`;
+  }
+
+  visitNucleicAcid(node: NucleicAcid): string {
+    const params = [`direction=${node.direction}`];
+    if (node.nCap !== undefined) params.push(`N=${node.nCap}`);
+    if (node.cCap !== undefined) params.push(`C=${node.cCap}`);
+    const bases = node.bases.map((base) => NucleicAcid.baseLabel(base));
+    return `${namedPrefix("nucleic", node.name)}(${params.join(",")}){${bases.join("-")}}`;
+  }
+
+  // Canonical parameter order: authored keys ordered through
+  // POLYMER_PARAM_ORDER, then any extra authored keys (defensive:
+  // never silently drop).
+  private polymerParamPairs(polymer: Polymer): [string, string][] {
+    const params = polymer.params ?? {};
+    const known: [string, string][] = [];
+    for (const key of POLYMER_PARAM_ORDER) {
+      if (Object.prototype.hasOwnProperty.call(params, key)) known.push([key, params[key]]);
+    }
+    const extra = Object.entries(params).filter(
+      ([key]) => !(POLYMER_PARAM_ORDER as readonly string[]).includes(key),
+    );
+    return [...known, ...extra];
+  }
+
+  // A single plain block (no name, no count) is the repeat unit
+  // itself; every other polymer joins its blocks with ` . `.
+  private polymerBodyText(polymer: Polymer): string {
+    const blocks = polymer.blocks ?? [];
+    if (blocks.length === 1 && blocks[0].name === undefined && blocks[0].count === undefined) {
+      return this.renderBlockNodes(blocks[0]);
+    }
+    return blocks.map((block) => this.render(block)).join(" . ");
+  }
+
+  private renderBlockNodes(block: PolymerBlock): string {
+    return block.nodes.map((node) => this.render(node)).join(" ");
+  }
+
   render(node: Node): string {
     return node.accept(this);
   }
@@ -296,4 +368,8 @@ function mechanismStepText(step: MechanismStep): string {
   if (step.flows.length === 0) return step.reaction;
   const arrows = step.flows.map((f) => `${f.source} > ${f.target}`).join("; ");
   return `${step.reaction} | flow: ${arrows}`;
+}
+
+function namedPrefix(keyword: string, name: string | undefined): string {
+  return name !== undefined ? `${keyword}[${name}]` : keyword;
 }

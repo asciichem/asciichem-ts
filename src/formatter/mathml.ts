@@ -21,6 +21,10 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   ReactionTerm,
@@ -412,6 +416,38 @@ export class MathmlFormatter implements Visitor<XmlElement> {
     return el("mrow", undefined, children);
   }
 
+  // -- polymers and biologics (asciichem-ruby#353) ----------------------
+  //
+  // Polymer repeat units typeset in bracket notation with the degree
+  // of polymerization as a subscript (`[ … ]_n`); block copolymers
+  // join their blocks with the adduct `·` connective. Peptides and
+  // nucleic acids typeset as a sequence row in chemical order (N→C /
+  // 5'→3', so a `C->N`/`3->5` spelling is reversed) with terminal
+  // caps as end tokens.
+
+  visitPolymer(polymer: Polymer): XmlElement {
+    const children: XmlElement[] = [mi("polymer")];
+    if (polymer.name !== undefined) children.push(this.namedBracket(polymer.name));
+    const fallback = polymer.params?.["n"];
+    polymer.blocks.forEach((block, index) => {
+      if (index > 0) children.push(mo("·"));
+      children.push(this.polymerBlockElement(block, fallback));
+    });
+    return el("mrow", undefined, children);
+  }
+
+  visitPolymerBlock(block: PolymerBlock): XmlElement {
+    return this.polymerBlockElement(block, undefined);
+  }
+
+  visitPeptide(peptide: Peptide): XmlElement {
+    return this.sequenceConstruct("peptide", peptide.name, peptide.sequenceTokens());
+  }
+
+  visitNucleicAcid(node: NucleicAcid): XmlElement {
+    return this.sequenceConstruct("nucleic", node.name, node.sequenceTokens());
+  }
+
   renderMathml(formula: Formula): string {
     const xml = serialize(formula.accept(this), 0);
     return `<?xml version="1.0" encoding="UTF-8"?>\n${xml}\n`;
@@ -453,6 +489,40 @@ export class MathmlFormatter implements Visitor<XmlElement> {
   // Build `[content]` as <mrow><mo>[</mo>...<mo>]</mo></mrow>.
   private namedBracket(content: string): XmlElement {
     return el("mrow", undefined, [mo("["), mtext(content), mo("]")]);
+  }
+
+  // The repeat-unit bracket `[ … ]` with the subscript (the block
+  // count, else the polymer's n); `unknown` typesets as an
+  // identifier, digits as a number.
+  private polymerBlockElement(block: PolymerBlock, fallbackSubscript: string | undefined): XmlElement {
+    const children: XmlElement[] = [mo("[")];
+    for (const node of block.nodes) children.push(node.accept(this));
+    children.push(mo("]"));
+    const bracket = el("mrow", undefined, children);
+    const subscript = block.count !== undefined ? block.count : fallbackSubscript;
+    if (subscript === undefined) return bracket;
+    return el("msub", undefined, [bracket, this.subscriptElement(subscript)]);
+  }
+
+  private subscriptElement(value: string): XmlElement {
+    return /^\d+$/.test(value) ? mn(value) : mi(value);
+  }
+
+  // `<mrow><mi>kind</mi>[name]<mrow>token-token-…</mrow></mrow>`.
+  private sequenceConstruct(keyword: string, name: string | undefined, tokens: string[]): XmlElement {
+    const children: XmlElement[] = [mi(keyword)];
+    if (name !== undefined) children.push(this.namedBracket(name));
+    children.push(this.sequenceRow(tokens));
+    return el("mrow", undefined, children);
+  }
+
+  private sequenceRow(tokens: string[]): XmlElement {
+    const children: XmlElement[] = [];
+    tokens.forEach((token, index) => {
+      if (index > 0) children.push(mo("-"));
+      children.push(mtext(token));
+    });
+    return el("mrow", undefined, children);
   }
 
   // Flat <mtable> from rows of ready-made cells.

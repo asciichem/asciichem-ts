@@ -23,6 +23,15 @@ import {
   Mechanism,
   MechanismFlow,
   MechanismStep,
+  NucleicAcid,
+  NucleicBase,
+  NucleicDirection,
+  NucleicKind,
+  Peptide,
+  PeptideDirection,
+  PeptideResidue,
+  Polymer,
+  PolymerBlock,
   ReactionConditions,
   TermSymbol,
   Text,
@@ -49,6 +58,9 @@ const CORE_INGEST_TYPES = new Set([
   "crystal",
   "electron",
   "cell",
+  "polymer",
+  "peptide",
+  "nucleic-acid",
 ]);
 
 export function fromModelJSON(json: string | WireNode): Formula {
@@ -249,6 +261,45 @@ function fromNode(wire: AnyWire): Node {
           return node;
         }),
       );
+    case "polymer": {
+      const params: Record<string, string> = {};
+      const rawParams = wire.params as Record<string, unknown> | undefined;
+      if (rawParams) {
+        for (const [key, value] of Object.entries(rawParams)) {
+          params[key] = value === null || value === undefined ? "" : String(value);
+        }
+      }
+      const blocks = ((wire.blocks as AnyWire[] | undefined) ?? []).map((block) => {
+        const nodes = ((block.nodes as AnyWire[] | undefined) ?? []).map(fromNode);
+        return new PolymerBlock(optionalString(block.name), optionalString(block.count), nodes);
+      });
+      return new Polymer(optionalString(wire.name), params, blocks);
+    }
+    case "peptide": {
+      const residues = ((wire.residues as AnyWire[] | undefined) ?? []).map(
+        (residue) => new PeptideResidue(residue.code as string, optionalString(residue.modification)),
+      );
+      return new Peptide(
+        optionalString(wire.name),
+        (optionalString(wire.direction) ?? "N->C") as PeptideDirection,
+        optionalString(wire.N),
+        optionalString(wire.C),
+        residues,
+      );
+    }
+    case "nucleic-acid": {
+      const bases = ((wire.bases as AnyWire[] | undefined) ?? []).map(
+        (base) => new NucleicBase(base.code as string, optionalString(base.modification)),
+      );
+      return new NucleicAcid(
+        optionalString(wire.name),
+        (optionalString(wire.kind) ?? "DNA") as NucleicKind,
+        (optionalString(wire.direction) ?? "5->3") as NucleicDirection,
+        optionalString(wire.N),
+        optionalString(wire.C),
+        bases,
+      );
+    }
     default:
       throw new ParseError(`unhandled wire type: ${wire.type}`);
   }

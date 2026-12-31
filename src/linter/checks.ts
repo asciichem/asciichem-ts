@@ -3,12 +3,12 @@
 // arbitrates the messages; substrings and node labels are pinned
 // there, never invented here).
 //
-// Ported: balance, bracket balance, charge balance, crystal sanity,
-// element validation, identifier consistency, identifier format, the
-// engine-scaled identity cross-check, isotope sanity, mechanism flow,
-// unclosed rings, and valence. (The reference's spectrum-peak and
-// z-matrix-reference checks gate model constructs this slice does not
-// lint yet.)
+// Ported: balance, biologic sequence, bracket balance, charge balance,
+// crystal sanity, element validation, identifier consistency, identifier
+// format, the engine-scaled identity cross-check, isotope sanity,
+// mechanism flow, polymer count, unclosed rings, and valence. (The
+// reference's spectrum-peak and z-matrix-reference checks gate model
+// constructs this slice does not lint yet.)
 //
 // Every check is total: it reports, it never throws.
 import {
@@ -19,6 +19,9 @@ import {
   Mechanism,
   MechanismStep,
   Molecule,
+  NucleicAcid,
+  Peptide,
+  Polymer,
   Reaction,
   ReactionTerm,
 } from "../model.js";
@@ -762,9 +765,119 @@ const mechanismFlowCheck: LintCheck = (formula) => {
   return diagnostics;
 };
 
+// -- polymer count (asciichem-ruby#353) ---------------------------------
+
+// Validates polymerization degrees on Polymer nodes: the outer `n`
+// parameter is required and must be a positive integer or "unknown";
+// each block's `count`, when present, must also be a positive integer
+// or "unknown". Zero, leading-zero spellings, and non-numeric values
+// are errors. The parser accepts any authored value; this check judges
+// the chemistry.
+const POLYMER_DEGREE_PATTERN = /^[1-9]\d*$/;
+
+function polymerDegreeValid(value: string): boolean {
+  return value === "unknown" || POLYMER_DEGREE_PATTERN.test(value);
+}
+
+const polymerCountCheck: LintCheck = (formula) => {
+  const diagnostics: Diagnostic[] = [];
+  for (const node of walkNodes(formula)) {
+    if (!(node instanceof Polymer)) continue;
+    const label = node.name ?? "unnamed";
+    const degree = node.params?.["n"];
+    if (degree === undefined) {
+      diagnostics.push(
+        lintError(
+          `polymer ${label} needs a degree of polymerization (n=positive integer or unknown)`,
+          node,
+        ),
+      );
+    } else if (!polymerDegreeValid(degree)) {
+      diagnostics.push(
+        lintError(
+          `polymer ${label} has invalid degree of polymerization ${JSON.stringify(degree)} ` +
+            "(n=positive integer or unknown)",
+          node,
+        ),
+      );
+    }
+    for (const block of node.blocks) {
+      if (block.count === undefined || polymerDegreeValid(block.count)) continue;
+      diagnostics.push(
+        lintError(
+          `polymer ${label} has invalid block count ${JSON.stringify(block.count)} ` +
+            "(positive integer or unknown)",
+          node,
+        ),
+      );
+    }
+  }
+  return diagnostics;
+};
+
+// -- biologic sequence (asciichem-ruby#353) -----------------------------
+
+// Validates peptide residue codes and nucleic-acid bases on the
+// sequence nodes. The parser rejects unknown codes and mixed alphabets
+// on input; this check holds the same line for directly constructed
+// models (wire ingestion, tests).
+const biologicSequenceCheck: LintCheck = (formula) => {
+  const diagnostics: Diagnostic[] = [];
+  for (const node of walkNodes(formula)) {
+    if (node instanceof Peptide) {
+      const label = node.name ?? "unnamed";
+      for (const residue of node.residues) {
+        if (Peptide.RESIDUE_CODES.includes(residue.code)) continue;
+        diagnostics.push(
+          lintError(
+            `peptide ${label} has unknown residue code ${JSON.stringify(residue.code)} ` +
+              `(allowed: ${Peptide.RESIDUE_CODES.join(", ")})`,
+            node,
+          ),
+        );
+      }
+    } else if (node instanceof NucleicAcid) {
+      const label = node.name ?? "unnamed";
+      const allowed = NucleicAcid.basesFor(node.kind);
+      if (allowed === undefined) {
+        diagnostics.push(
+          lintError(
+            `nucleic-acid ${label} has unknown kind ${JSON.stringify(node.kind)} ` +
+              `(allowed: ${NucleicAcid.KINDS.join(", ")})`,
+            node,
+          ),
+        );
+        continue;
+      }
+      for (const base of node.bases) {
+        if (allowed.includes(base.code)) continue;
+        const prefix = `nucleic-acid ${label}`;
+        if (base.code === NucleicAcid.OTHER_BASE[node.kind]) {
+          diagnostics.push(
+            lintError(
+              `${prefix} does not accept base ${base.code} ` +
+                `(mixed alphabets: ${node.kind} accepts ${allowed.join(", ")})`,
+              node,
+            ),
+          );
+        } else {
+          diagnostics.push(
+            lintError(
+              `${prefix} has invalid base ${JSON.stringify(base.code)} (allowed: ${allowed.join(", ")})`,
+              node,
+            ),
+          );
+        }
+      }
+    }
+  }
+  return diagnostics;
+};
+
 // -- registration (insertion order = the reference's registry order) --
 
 registerCheck("balance", balanceCheck);
+registerCheck("biologic_sequence", biologicSequenceCheck);
 registerCheck("bracket_balance", bracketBalanceCheck);
 registerCheck("charge_balance", chargeBalanceCheck);
 registerCheck("crystal_sanity", crystalSanityCheck);
@@ -774,5 +887,6 @@ registerCheck("identifier_format", identifierFormatCheck);
 registerCheck("identity_cross_check", identityCrossCheck);
 registerCheck("isotope_sanity", isotopeSanityCheck);
 registerCheck("mechanism_flow", mechanismFlowCheck);
+registerCheck("polymer_count", polymerCountCheck);
 registerCheck("unclosed_ring", unclosedRingCheck);
 registerCheck("valence", valenceCheck);

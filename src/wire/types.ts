@@ -87,7 +87,7 @@ export interface EmbeddedMath {
 
 export interface Formula {
   readonly type: "formula";
-  readonly nodes: (Molecule | Reaction | ReactionCascade | Group | Atom | Bond | ElectronConfiguration | EmbeddedMath | Text | Name | Identifier | Mechanism | Spectrum | Crystal | ZMatrix | Adduct | Electron | Cell | Calculation)[];
+  readonly nodes: (Molecule | Reaction | ReactionCascade | Group | Atom | Bond | ElectronConfiguration | EmbeddedMath | Text | Name | Identifier | Mechanism | Spectrum | Crystal | ZMatrix | Adduct | Electron | Cell | Polymer | Peptide | NucleicAcid | Calculation)[];
 }
 
 export interface Group {
@@ -120,6 +120,9 @@ export type Node =
   | Mechanism
   | Molecule
   | Name
+  | NucleicAcid
+  | Peptide
+  | Polymer
   | Provenance
   | ReactionCascade
   | Reaction
@@ -158,6 +161,50 @@ export interface Name {
   readonly content: string;
   readonly convention?: string;
   readonly dictRef?: string;
+}
+
+export interface NucleicAcid {
+  readonly type: "nucleic-acid";
+  readonly name?: string;
+  readonly kind: "DNA" | "RNA";
+  readonly direction: "5->3" | "3->5";
+  readonly N?: string;
+  readonly C?: string;
+  readonly bases: {
+    code: string;
+    modification?: string;
+  }[];
+}
+
+export interface Peptide {
+  readonly type: "peptide";
+  readonly name?: string;
+  readonly direction: "N->C" | "C->N";
+  readonly N?: string;
+  readonly C?: string;
+  readonly residues: {
+    code: string;
+    modification?: string;
+  }[];
+}
+
+export interface Polymer {
+  readonly type: "polymer";
+  readonly name?: string;
+  readonly params?: {
+    n?: string;
+    head?: string;
+    tail?: string;
+    dispersity?: string;
+    tacticity?: string;
+    type?: string;
+    ratio?: string;
+  };
+  readonly blocks: {
+    name?: string;
+    count?: string;
+    nodes: (Molecule | Atom | Bond | Group)[];
+  }[];
 }
 
 export interface Provenance {
@@ -251,6 +298,9 @@ export type WireNode =
   | Mechanism
   | Molecule
   | Name
+  | NucleicAcid
+  | Peptide
+  | Polymer
   | Provenance
   | ReactionCascade
   | Reaction

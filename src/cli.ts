@@ -26,6 +26,7 @@ import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
 import { parseMhchem } from "./mhchem.js";
+import { parseHelm, writeHelm } from "./helm.js";
 import { Formula, Molecule, Node, Reaction, ReactionCascade, ReactionTerm } from "./model.js";
 import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
@@ -33,7 +34,7 @@ import { LatexFormatter } from "./formatter/latex.js";
 import { formulaToCml, initCml, parseCmlToFormula, CmlError } from "./cml.js";
 import { initJats } from "./formatter/jats.js";
 import { runLinter } from "./linter.js";
-import { inchiEngine, identityFor, EngineMissingError } from "./inchi.js";
+import { inchiEngine, identityFor, EngineMissingError, notInchiAbleKind } from "./inchi.js";
 import { knownConvention, validIdentifier } from "./identifiers.js";
 import { registerChemomerEngine, chemomerAvailable } from "./inchi-chemomer.js";
 import {
@@ -371,6 +372,8 @@ function ingest(source: string, from: string): Node | Node[] {
       return parseJcamp(source);
     case "mhchem":
       return parseMhchem(source);
+    case "helm":
+      return parseHelm(source);
     default:
       throw new ParseError(`unknown --from grammar: ${from}`);
   }
@@ -388,6 +391,19 @@ function moleculesIn(node: Node): Molecule[] {
   if (node instanceof ReactionCascade) return node.steps.flatMap(moleculesIn);
   if (node instanceof Molecule) return [node];
   return [];
+}
+
+// The first top-level node with no InChI form ("polymer", "peptide",
+// "nucleic-acid"), else undefined.
+function firstNotInchiAbleKind(node: Node): string | undefined {
+  if (node instanceof Formula) {
+    for (const child of node.nodes) {
+      const kind = notInchiAbleKind(child);
+      if (kind !== undefined) return kind;
+    }
+    return undefined;
+  }
+  return notInchiAbleKind(node);
 }
 
 // -- convert ------------------------------------------------------------
@@ -465,6 +481,8 @@ function render(record: Node, format: string): string {
       return record.toOmml();
     case "jats":
       return record.toJats();
+    case "helm":
+      return writeHelm(record);
     // An unknown or unshipped formatter is the format family (exit 2),
     // the reference's `unknown formatter` shape.
     default:
@@ -697,6 +715,12 @@ function cmdIdentity(args: ParsedArgs, io: CliIo): Failure | null {
     return failure(5, "Identity error: ", error);
   }
   const records: readonly Node[] = Array.isArray(ingested) ? ingested : [ingested];
+  // Polymers, peptides, and nucleic acids have no InChI form; say so
+  // by name instead of the generic "needs exactly one molecule".
+  for (const record of records) {
+    const kind = firstNotInchiAbleKind(record);
+    if (kind !== undefined) return failure(5, "Identity error: ", `not InChI-able: ${kind}`);
+  }
   const molecules = records.flatMap(moleculesIn);
   if (molecules.length !== 1) {
     return failure(
