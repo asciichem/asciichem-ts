@@ -11,6 +11,7 @@
 // connect / 10s read timeouts, at most three redirects — the Ruby
 // NetFetch posture.
 import { AsciiChemError } from "../errors.js";
+import { MAX_REDIRECTS, MAX_RESPONSE_BYTES } from "../limits.js";
 import { Molecule } from "../model.js";
 import { parseSmiles } from "../smiles.js";
 import type { Provenance, ResolverIdentifier, Substance } from "./substance.js";
@@ -27,20 +28,68 @@ export interface Fetch {
   get(url: string, headers: Record<string, string>): Promise<string | null>;
 }
 
+// Reads a response body, rejecting when it exceeds the ceiling
+// (asciichem-rs#144): the declared Content-Length is checked first,
+// then the streamed body is capped. Exported so the boundary is
+// spec-able without a live socket.
+export async function readCapped(response: Response): Promise<string> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && Number(declared) > MAX_RESPONSE_BYTES) {
+    throw new ResolverError(`resolver response exceeds the ${MAX_RESPONSE_BYTES}-byte limit`);
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new ResolverError(`resolver response exceeds the ${MAX_RESPONSE_BYTES}-byte limit`);
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 // Minimal HTTP transport over the platform fetch. No retries: PubChem
 // asks for politeness, and every adapter's failure posture already
 // isolates one dead endpoint. The transport may add its own
-// User-Agent; adapter headers ride as declared.
+// User-Agent; adapter headers ride as declared. Posture
+// (asciichem-rs#144): HTTPS only, at most MAX_REDIRECTS redirect hops,
+// 15 s overall timeout, and a MAX_RESPONSE_BYTES response ceiling.
 export class NetFetch implements Fetch {
   async get(url: string, headers: Record<string, string>): Promise<string | null> {
-      const response = await fetch(url, {
+    let current = url;
+    for (let hops = 0; ; hops += 1) {
+      const parsed = new URL(current);
+      if (parsed.protocol !== "https:") {
+        throw new ResolverError(`resolver URLs must be https: ${current}`);
+      }
+      const response = await fetch(parsed, {
         headers: { "User-Agent": "asciichem-resolver", ...headers },
-        redirect: "follow",
+        redirect: "manual",
         signal: AbortSignal.timeout(15_000),
       });
-      if (response.ok) return await response.text();
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) throw new ResolverError("redirect without a location");
+        if (hops >= MAX_REDIRECTS) throw new ResolverError("too many redirects");
+        current = new URL(location, parsed).toString();
+        continue;
+      }
+      if (response.ok) return await readCapped(response);
       if (response.status === 404) return null;
       throw new ResolverError(`HTTP ${response.status}: ${response.statusText}`);
+    }
   }
 }
 
