@@ -4,8 +4,10 @@ import { parseFormulaCaptures, PargSyntaxError } from "./parg/engine.js";
 import { buildFormula } from "./transform.js";
 import { Formula } from "./model.js";
 import { ParseError } from "./errors.js";
+import { checkLimits } from "./limits.js";
 
 export function parseText(input: string): Formula {
+  checkLimits(input);
   let captures;
   try {
     captures = parseFormulaCaptures(input);

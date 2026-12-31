@@ -139,6 +139,20 @@ Shadow DOM, paints a readable error for invalid sources, and dispatches a
 (importing it in Node touches no DOM API). `defineAsciiChemElement(tag)`
 registers a custom tag name.
 
+## Resource limits
+
+Untrusted input is capped before the parser runs (issue
+[asciichem-rs#144](https://github.com/asciichem/asciichem-rs/issues/144)):
+
+| limit | value | constant |
+|---|---|---|
+| input size | 1 MiB | `MAX_INPUT_BYTES` |
+| bracket nesting depth | 32 | `MAX_NESTING_DEPTH` |
+
+A violation throws `LimitError` (a `ParseError` subclass) with the message
+`input limit exceeded: ...`. The nesting scan skips quoted text and backtick
+math; SMILES and molfile inputs are size-capped only.
+
 ## Conformance claim
 
 Verified in CI against the [asciichem-tests](https://github.com/asciichem/asciichem-tests)

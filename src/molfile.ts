@@ -4,6 +4,7 @@
 // aromatic and marks its atoms; stereo codes 1/6 become wedge/hash.
 import { Atom, Bond, BondKind, Formula, Molecule, Node } from "./model.js";
 import { ParseError } from "./errors.js";
+import { checkLimits } from "./limits.js";
 import { buildGraph, linearize, Edge } from "./structure.js";
 import { layoutMolecule, LayoutGraph, Point } from "./layout.js";
 import {
@@ -12,6 +13,7 @@ import {
 } from "./formatter/structural-svg.js";
 
 export function parseMolfile(text: string): Molecule {
+  checkLimits(text, { nesting: false });
   const lines = text.split(/\r?\n/);
   if (lines.length < 5) throw new ParseError("molfile too short");
 
