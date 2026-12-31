@@ -10,6 +10,7 @@ import { fromModelJSON } from "./wire/from-wire.js";
 import { ParseError } from "./errors.js";
 import { parseSmiles, writeSmiles } from "./smiles.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
+import { parseCif, writeCif } from "./cif.js";
 import { formulaToCml, parseCmlToFormula, initCml, CmlError, CML_NAMESPACE, ACI_NAMESPACE } from "./cml.js";
 import { registerRenderer } from "./model.js";
 import { Formula, Molecule } from "./model.js";
@@ -34,6 +35,7 @@ registerRenderer<string>("molfile", (node) => {
   if (node instanceof Molecule) return writeMolfile(node);
   throw new ParseError("only molecules have a molfile form");
 });
+registerRenderer<string>("cif", (node) => writeCif(node));
 registerRenderer<string>("cml", (node) => {
   if (node instanceof Formula) return formulaToCml(node);
   throw new ParseError("only formulas have a CML form");
@@ -59,6 +61,7 @@ export { MathmlFormatter, renderMathml } from "./formatter/mathml.js";
 export { HtmlFormatter } from "./formatter/html.js";
 export { LatexFormatter } from "./formatter/latex.js";
 export { parseSmiles, writeSmiles, parseMolfile, writeMolfile };
+export { parseCif, writeCif };
 export {
   formulaToCml,
   parseCmlToFormula,

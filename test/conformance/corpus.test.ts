@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { parseText } from "../../src/parser.js";
 import { ParseError } from "../../src/errors.js";
-import { parseSmiles, parseMolfile, writeMolfile } from "../../src/index.js";
+import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif } from "../../src/index.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
 import { buildGraph } from "../../src/structure.js";
 import { validIdentifier } from "../../src/identifiers.js";
@@ -183,6 +183,7 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   const depictionCases = fixtures.filter((f) => typeof f.svg === "string");
   const writeCases = fixtures.filter((f) => typeof f.writtenMolfile === "string");
   const molfileCases = fixtures.filter((f) => typeof f.molfile === "string");
+  const cifCases = fixtures.filter((f) => typeof f.cif === "string" && typeof f.parses === "boolean");
   const rinchiCases = fixtures.filter((f) => typeof f.rinchi === "string");
 
   it("has fixtures to run", () => {
@@ -204,6 +205,7 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       depictionCases,
       writeCases,
       molfileCases,
+      cifCases,
       rinchiCases,
     ];
     const total = families.reduce((sum, list) => sum + list.length, 0);
@@ -401,6 +403,40 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       });
     }
   });
+
+  if (cifCases.length > 0) {
+    describe("CIF interchange", () => {
+      for (const fixture of cifCases) {
+        it(fixture.id, () => {
+          const source = fixture.cif as string;
+          if (fixture.parses) {
+            const formula = parseCif(source);
+            expect(formula.toText(), fixture.id).toBe(fixture.text);
+            if (typeof fixture.writtenCif === "string") {
+              expect(writeCif(formula), fixture.id).toBe(fixture.writtenCif);
+            }
+            if (fixture.cifRoundTrip) {
+              const reimported = parseCif(writeCif(formula));
+              expect(reimported.toText(), fixture.id).toBe(fixture.text);
+              expect(reimported.toModelJSON(), fixture.id).toEqual(formula.toModelJSON());
+            }
+          } else {
+            let message = "";
+            try {
+              parseCif(source);
+            } catch (error) {
+              expect(error, fixture.id).toBeInstanceOf(ParseError);
+              message = (error as Error).message;
+            }
+            expect(message, fixture.id).not.toBe("");
+            for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
+              expect(message, fixture.id).toContain(fragment);
+            }
+          }
+        });
+      }
+    });
+  }
 
   // L2: MathML golden parity — exact-string comparison against the
   // reference implementation's output (single-contract rule).
