@@ -5,9 +5,10 @@
 //
 // Ported: balance, bracket balance, charge balance, crystal sanity,
 // element validation, identifier consistency, identifier format, the
-// engine-scaled identity cross-check, isotope sanity, unclosed rings,
-// and valence. (The reference's spectrum-peak and z-matrix-reference
-// checks gate model constructs this slice does not lint yet.)
+// engine-scaled identity cross-check, isotope sanity, mechanism flow,
+// unclosed rings, and valence. (The reference's spectrum-peak and
+// z-matrix-reference checks gate model constructs this slice does not
+// lint yet.)
 //
 // Every check is total: it reports, it never throws.
 import {
@@ -15,6 +16,8 @@ import {
   Crystal,
   Electron,
   Group,
+  Mechanism,
+  MechanismStep,
   Molecule,
   Reaction,
   ReactionTerm,
@@ -28,7 +31,8 @@ import {
   inchiFormulaCounts,
   smilesElementSet,
 } from "../identifiers.js";
-import { AsciiChemError } from "../errors.js";
+import { AsciiChemError, ParseError } from "../errors.js";
+import { parseText } from "../parser.js";
 import { identityFor, INSTALL_GUIDE, EngineMissingError } from "../inchi.js";
 import {
   Diagnostic,
@@ -577,6 +581,187 @@ const valenceCheck: LintCheck = (formula) => {
   return diagnostics;
 };
 
+// -- mechanism flow (atom-mapped reaction centres, #351) -----------------
+
+// Bond-order weights for the reaction-centre comparison: aromatic bonds
+// count their Hueckel 1.5; stereo/coordination marks and wavy bonds
+// count 1.
+const FLOW_BOND_ORDERS: Record<string, number> = {
+  single: 1.0,
+  double: 2.0,
+  triple: 3.0,
+  quadruple: 4.0,
+  wedge: 1.0,
+  hash: 1.0,
+  dative: 1.0,
+  wavy: 1.0,
+  aromatic: 1.5,
+};
+
+// A bond-order sum as the reference prints it: integral sums drop the
+// decimal, fractional sums keep one decimal (`1.5`).
+function flowFormatOrder(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+// Map id => bond-order sum of the mapped atom(s) on one side of the
+// step reaction. Only mapped atoms that carry at least one bond enter
+// the map (the reference's `sums[map] ||= 0.0` against a 0.0 default
+// never inserts); a side lookup miss reads as 0.0.
+function flowBondOrders(side: readonly ReactionTerm[]): Record<string, number> {
+  const sums: Record<string, number> = {};
+  for (const term of side) {
+    if (!(term instanceof Molecule)) continue;
+    const { atoms, edges } = buildGraph(term);
+    const mapped = new Map<number, string>();
+    atoms.forEach((atom, index) => {
+      if (atom.atomMap !== undefined) mapped.set(index, atom.atomMap);
+    });
+    for (const edge of edges) {
+      const order = FLOW_BOND_ORDERS[edge.kind] ?? 1.0;
+      const from = mapped.get(edge.from);
+      if (from !== undefined) sums[from] = (sums[from] ?? 0.0) + order;
+      const to = mapped.get(edge.to);
+      if (to !== undefined) sums[to] = (sums[to] ?? 0.0) + order;
+    }
+  }
+  return sums;
+}
+
+// The step's reaction parsed back into a Reaction node, or null when
+// the step's value is not a parseable reaction.
+function flowReactionFor(reactionText: string): Reaction | null {
+  let nodes;
+  try {
+    nodes = parseText(reactionText).nodes;
+  } catch (error) {
+    if (error instanceof ParseError) return null;
+    throw error;
+  }
+  const first = nodes[0];
+  return first instanceof Reaction ? first : null;
+}
+
+function checkFlowSource(
+  map: string,
+  label: string,
+  reactants: Record<string, number>,
+  products: Record<string, number>,
+  mechanism: Mechanism,
+  diagnostics: Diagnostic[],
+): void {
+  if (!Object.hasOwn(reactants, map)) {
+    diagnostics.push(
+      lintError(`unmapped-flow: step ${label} flow source :${map} is not in the reactants`, mechanism),
+    );
+    return;
+  }
+  const before = reactants[map]!;
+  const after = products[map] ?? 0.0;
+  if (after < before) return;
+  diagnostics.push(
+    lintError(
+      `flow-source-not-broken: step ${label} atom map :${map} keeps its bonds ` +
+        `(bond order ${flowFormatOrder(before)} -> ${flowFormatOrder(after)})`,
+      mechanism,
+    ),
+  );
+}
+
+function checkFlowTarget(
+  map: string,
+  label: string,
+  reactants: Record<string, number>,
+  products: Record<string, number>,
+  mechanism: Mechanism,
+  diagnostics: Diagnostic[],
+): void {
+  if (!Object.hasOwn(products, map)) {
+    diagnostics.push(
+      lintError(`unmapped-flow: step ${label} flow target :${map} is not in the products`, mechanism),
+    );
+    return;
+  }
+  const before = reactants[map] ?? 0.0;
+  const after = products[map]!;
+  if (after > before) return;
+  diagnostics.push(
+    lintError(
+      `flow-target-not-formed: step ${label} atom map :${map} gains no bond ` +
+        `(bond order ${flowFormatOrder(before)} -> ${flowFormatOrder(after)})`,
+      mechanism,
+    ),
+  );
+}
+
+function checkFlow(
+  step: MechanismStep,
+  flow: MechanismStep["flows"][number],
+  mechanism: Mechanism,
+  reactants: Record<string, number>,
+  products: Record<string, number>,
+  diagnostics: Diagnostic[],
+): void {
+  const label = JSON.stringify(step.label);
+  const unmapped: string[] = [];
+  if (flow.sourceMap !== undefined) {
+    checkFlowSource(flow.sourceMap, label, reactants, products, mechanism, diagnostics);
+  } else {
+    unmapped.push(`source ${JSON.stringify(flow.source)}`);
+  }
+  if (flow.targetMap !== undefined) {
+    checkFlowTarget(flow.targetMap, label, reactants, products, mechanism, diagnostics);
+  } else {
+    unmapped.push(`target ${JSON.stringify(flow.target)}`);
+  }
+  if (unmapped.length === 0) return;
+  diagnostics.push(
+    lintWarning(
+      `unmapped-flow: step ${label} flow ${flow.source} > ${flow.target} ` +
+        `has no atom map on ${unmapped.join(" and ")}`,
+      mechanism,
+    ),
+  );
+}
+
+// Reaction-centre validation for atom-mapped mechanism flows (#351).
+//
+// A flow endpoint that names an atom map (`flow: :2 > :3`) binds the
+// electron-flow arrow to mapped atoms in the step's reaction:
+//
+// - `unmapped-flow` (error): a mapped source atom is absent from the
+//   reactants, or a mapped target atom is absent from the products.
+// - `flow-source-not-broken` (error): the mapped source atom's
+//   bond-order sum did not decrease across the step (it lost no
+//   bond/electron pair).
+// - `flow-target-not-formed` (error): the mapped target atom's
+//   bond-order sum did not increase across the step.
+// - `unmapped-flow` (warning): a flow endpoint is plain verbatim
+//   text with no atom map, so it cannot be checked.
+//
+// Plain-text flows keep their historical opaqueness (a warning, never
+// an error); mapped flows are validated against the parsed step
+// reaction's reactant and product structures. The step reaction is
+// only parsed when at least one flow endpoint carries a map.
+const mechanismFlowCheck: LintCheck = (formula) => {
+  const diagnostics: Diagnostic[] = [];
+  for (const node of walkNodes(formula)) {
+    if (!(node instanceof Mechanism)) continue;
+    for (const step of node.steps) {
+      const flows = step.flows ?? [];
+      if (flows.length === 0) continue;
+      const mapped = flows.some((flow) => flow.sourceMap !== undefined || flow.targetMap !== undefined);
+      const reaction = mapped ? flowReactionFor(step.reaction) : null;
+      const reactants = reaction === null ? {} : flowBondOrders(reaction.reactants);
+      const products = reaction === null ? {} : flowBondOrders(reaction.products);
+      for (const flow of flows) {
+        checkFlow(step, flow, node, reactants, products, diagnostics);
+      }
+    }
+  }
+  return diagnostics;
+};
+
 // -- registration (insertion order = the reference's registry order) --
 
 registerCheck("balance", balanceCheck);
@@ -588,5 +773,6 @@ registerCheck("identifier_consistency", identifierConsistencyCheck);
 registerCheck("identifier_format", identifierFormatCheck);
 registerCheck("identity_cross_check", identityCrossCheck);
 registerCheck("isotope_sanity", isotopeSanityCheck);
+registerCheck("mechanism_flow", mechanismFlowCheck);
 registerCheck("unclosed_ring", unclosedRingCheck);
 registerCheck("valence", valenceCheck);

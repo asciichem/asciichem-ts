@@ -204,7 +204,13 @@ function fromNode(wire: AnyWire): Node {
           );
         }
         const flows = ((s.flows as AnyWire[] | undefined) ?? []).map(
-          (f) => new MechanismFlow(f.source as string, f.target as string),
+          (f) =>
+            new MechanismFlow(
+              f.source as string,
+              f.target as string,
+              optionalString(f.sourceAtomMap),
+              optionalString(f.targetAtomMap),
+            ),
         );
         return new MechanismStep(
           s.label as string,
