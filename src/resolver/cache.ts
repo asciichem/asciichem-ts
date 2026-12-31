@@ -4,9 +4,10 @@
 // sha256("source:convention:value") — the shared caching contract the
 // corpus's resolver family pins (`keyFormula`).
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { MAX_RESPONSE_BYTES } from "../limits.js";
 import { Substance, type Substance as SubstanceValue } from "./substance.js";
 
 export const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60; // chemistry identifiers are stable
@@ -45,10 +46,13 @@ export class Cache {
   }
 
   // The cached substance, or null on miss/expiry/corruption (a broken
-  // entry re-resolves; it never surfaces as an error).
+  // entry re-resolves; it never surfaces as an error). The cache
+  // respects the response ceiling (asciichem-rs#144): an oversized
+  // entry reads as a miss.
   async read(key: string): Promise<SubstanceValue | null> {
     const path = join(this.dir, `${key}.json`);
     if (!existsSync(path)) return null;
+    if (statSync(path).size > MAX_RESPONSE_BYTES) return null;
     try {
       const entry = JSON.parse(readFileSync(path, "utf8")) as CacheEntry;
       if (this.isStale(entry)) return null;
@@ -59,13 +63,15 @@ export class Cache {
   }
 
   async write(key: string, substance: Substance): Promise<Substance> {
-    mkdirSync(this.dir, { recursive: true });
     const entry: CacheEntry = {
       cached_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       ttl_seconds: this.ttlSeconds,
       substance: substance.toWire(),
     };
-    writeFileSync(join(this.dir, `${key}.json`), JSON.stringify(entry, null, 2));
+    const serialized = JSON.stringify(entry, null, 2);
+    if (Buffer.byteLength(serialized) > MAX_RESPONSE_BYTES) return substance;
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(join(this.dir, `${key}.json`), serialized);
     return substance;
   }
 

@@ -4,6 +4,8 @@ import { parseText } from "../../src/parser.js";
 import {
   MAX_INPUT_BYTES,
   MAX_NESTING_DEPTH,
+  MAX_REDIRECTS,
+  MAX_RESPONSE_BYTES,
   checkLimits,
   nestingDepth,
 } from "../../src/limits.js";
@@ -12,6 +14,11 @@ describe("limits", () => {
   it("caps input size at 1 MiB and nesting depth at 32", () => {
     expect(MAX_INPUT_BYTES).toBe(1_048_576);
     expect(MAX_NESTING_DEPTH).toBe(32);
+  });
+
+  it("caps resolver responses at 1 MiB and redirects at 3", () => {
+    expect(MAX_RESPONSE_BYTES).toBe(1_048_576);
+    expect(MAX_REDIRECTS).toBe(3);
   });
 
   it("keeps LimitError a ParseError", () => {
