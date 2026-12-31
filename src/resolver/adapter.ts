@@ -193,10 +193,10 @@ export abstract class Adapter {
 
 // Best-effort structure from a source SMILES: parsed when the SMILES
 // sits within the supported subset, null otherwise — the SMILES stays
-// available as an identifier, nothing is dropped. Shared by all three
+// available as an identifier, nothing is dropped. Shared by the
 // shipped adapters.
-export function parseStructure(smiles: string | undefined): Molecule | null {
-  if (smiles === undefined) return null;
+export function parseStructure(smiles: string | null | undefined): Molecule | null {
+  if (smiles === undefined || smiles === null) return null;
   try {
     const formula = parseSmiles(smiles);
     const molecule = formula.nodes.find((node): node is Molecule => node instanceof Molecule);
@@ -204,4 +204,26 @@ export function parseStructure(smiles: string | undefined): Molecule | null {
   } catch {
     return null;
   }
+}
+
+// Appends an identifier when the source supplied a non-empty value
+// (the adapters' shared presence filter: a missing or empty field
+// contributes no identifier).
+export function addResolverIdentifier(
+  identifiers: ResolverIdentifier[],
+  value: string | null | undefined,
+  convention: string,
+  provenance: Provenance,
+): void {
+  if (value === null || value === undefined || value === "") return;
+  identifiers.push({ value, convention, provenance });
+}
+
+// Numeric coercion for source fields that arrive as strings, numbers,
+// or absent (null when it cannot be parsed).
+export function toFloat(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
 }

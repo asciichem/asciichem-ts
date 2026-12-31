@@ -91,6 +91,8 @@ asciichem lint -i "H_2 + O_2 -> H_2O"  # -f json for the payload
 asciichem validate -i 'H_2O @cas("50-7-8")'
 asciichem parse-cml -i "<cml>…</cml>"  # CML → AsciiChem text
 asciichem identity -i CCO --from smiles  # requires the chemomer extra
+asciichem resolve --cas 50-78-2 --source chebi
+asciichem cite --cas 50-78-2 --format bibtex  # relaton (default) | bibtex | csl | ris
 asciichem tree
 ```
 
@@ -103,7 +105,10 @@ parseCmlToFormula(xml).toText(); // CML → model → canonical text
 The chemistry-judgement tracks ride the same package (TODO.v2 02/07/08):
 
 ```ts
-import { parse, runLinter, validIdentifier, ResolverRegistry, citationXml } from "asciichem";
+import {
+  parse, runLinter, validIdentifier, ResolverRegistry,
+  citationXml, citationBibtex, citationCslJson, citationRis, citationWrite,
+} from "asciichem";
 
 // Lint — chemistry checks over the model (total, never throws):
 runLinter(parse("H_2 + O_2 -> H_2O"));
@@ -114,12 +119,30 @@ validIdentifier("cas", "50-78-2"); // true
 
 // Resolve identifiers to substance records (network; cached in the
 // user cache dir; the fetch transport is injectable for replay):
-const registry = ResolverRegistry.shipped(); // pubchem, opsin, common_chemistry
+const registry = ResolverRegistry.shipped();
+// pubchem, opsin, common_chemistry, wikidata, chebi, chembl — resolved
+// in that precedence order; resolve() stops at the first answering
+// source, resolveAll() fans out over every source (source-level
+// failures skip that source). Attribution and licence ride every
+// record: Wikidata CC0 1.0, ChEBI CC BY 4.0, ChEMBL CC BY-SA 3.0,
+// Common Chemistry CC BY-NC 4.0. Limit the set when a use must stay
+// NC/SA-free:
 await registry.resolve({ value: "50-78-2", convention: "cas" });
+await registry.resolve(
+  { value: "50-78-2", convention: "cas" },
+  { sources: ["pubchem", "opsin", "wikidata", "chebi"] },
+);
+// keyed lookups: wikidata (name/cas/inchi/inchikey/smiles), chebi
+// (name/cas/inchi/inchikey/smiles), chembl (name/inchi/inchikey/smiles)
 
-// Cite — one dataset-type Relaton bibitem per (substance, source),
-// built and serialized through the leptris engine:
+// Cite — one dataset-type bibitem per (substance, source). Relaton XML
+// is the default format, built and serialized through the leptris
+// engine; BibTeX, CSL-JSON, and RIS writers share the same fields:
 await citationXml(substance); // <bibitem type="dataset" ...>
+citationBibtex(substance);    // @misc{InChIKey, ..., note={...}}
+citationCslJson(substance);   // CSL-JSON dataset item (compact, fixed key order)
+citationRis(substance);       // TY  - DATA ... ER  -
+await citationWrite(substance, "bibtex"); // relaton | bibtex | csl | ris
 ```
 
 ## Browser: the `<asciichem-formula>` custom element

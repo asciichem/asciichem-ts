@@ -49,12 +49,18 @@ import {
   PubChemAdapter,
   OpsinAdapter,
   CommonChemistryAdapter,
+  WikidataAdapter,
+  ChebiAdapter,
+  ChemblAdapter,
   Cache,
   DEFAULT_TTL_SECONDS,
   Substance,
   ResolverError,
   CitationError,
   citationXml,
+  citationBibtex,
+  citationCslJson,
+  citationRis,
   type Fetch,
   type Adapter,
 } from "../../src/index.js";
@@ -122,6 +128,9 @@ interface Fixture {
   // citation family
   substance?: Record<string, unknown>;
   bibitem?: string;
+  bibtex?: string;
+  csl?: string;
+  ris?: string;
   rejected?: boolean;
   // cli family
   invocation?: string[];
@@ -823,7 +832,17 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
             ? new PubChemAdapter()
             : fixture.source === "opsin"
               ? new OpsinAdapter()
-              : new CommonChemistryAdapter(apiKey);
+              : fixture.source === "common_chemistry"
+                ? new CommonChemistryAdapter(apiKey)
+                : fixture.source === "wikidata"
+                  ? new WikidataAdapter()
+                  : fixture.source === "chebi"
+                    ? new ChebiAdapter()
+                    : fixture.source === "chembl"
+                      ? new ChemblAdapter()
+                      : (() => {
+                          throw new Error(`${fixture.id}: unknown resolver source ${String(fixture.source)}`);
+                        })();
 
         const cacheDir = mkdtempSync(join(tmpdir(), "asciichem-resolver-replay-"));
         const cache = new Cache({ base: cacheDir });
@@ -934,15 +953,29 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
 
   // Citation family: the emitted bibitem is byte-equal to the golden
   // (no trailing newline); a rejected case (no provenance) must throw.
+  // When the case carries them, the BibTeX, CSL-JSON, and RIS golden
+  // bytes gate the format writers (#349) the same way.
   describe("citation goldens", () => {
     for (const fixture of citationCases) {
       it(fixture.id, async () => {
         const substance = Substance.fromWire(fixture.substance as Parameters<typeof Substance.fromWire>[0]);
         if (fixture.rejected) {
           await expect(citationXml(substance), fixture.id).rejects.toThrow(CitationError);
+          expect(() => citationBibtex(substance), fixture.id).toThrow(CitationError);
+          expect(() => citationCslJson(substance), fixture.id).toThrow(CitationError);
+          expect(() => citationRis(substance), fixture.id).toThrow(CitationError);
           return;
         }
         expect(await citationXml(substance), fixture.id).toBe(fixture.bibitem);
+        if (fixture.bibtex !== undefined) {
+          expect(citationBibtex(substance), `${fixture.id}: bibtex bytes`).toBe(fixture.bibtex);
+        }
+        if (fixture.csl !== undefined) {
+          expect(citationCslJson(substance), `${fixture.id}: csl bytes`).toBe(fixture.csl);
+        }
+        if (fixture.ris !== undefined) {
+          expect(citationRis(substance), `${fixture.id}: ris bytes`).toBe(fixture.ris);
+        }
       });
     }
   });
