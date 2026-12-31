@@ -170,6 +170,11 @@ export abstract class Node {
     return renderWith<string>("omml", this);
   }
 
+  // JATS-compatible inline XML (requires the leptris engine warm-up: `await initJats()`).
+  toJats(): string {
+    return renderWith<string>("jats", this);
+  }
+
   // CML wire (requires the leptris engine warm-up: `await initCml()`).
   toCml(): string {
     return renderWith<string>("cml", this);

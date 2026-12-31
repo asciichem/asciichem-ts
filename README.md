@@ -51,6 +51,22 @@ family). In the math-less posture the embedded-math source degrades into a
 plain `<m:oMath><m:r><m:t>…` run, the same degradation contract as the
 other math formats.
 
+`-t jats` (and `renderJats(node)` / `node.toJats()`) emits JATS-compatible
+inline markup — a fragment (no XML declaration) serialized through leptris:
+`<alternatives xmlns:xlink="http://www.w3.org/1999/xlink">` holding `<math>`
+(the MathML rendering) and, for structures, an
+`<inline-graphic xlink:href="data:image/svg+xml;base64,..."/>` carrying the
+SVG rendering. Reactions and cascades are block-level and wrap their
+`<alternatives>` in `<disp-formula>`. Embedded-math-only nodes omit the
+graphic; plain text renders as escaped text inside `<alternatives>`. The
+leptris warm-up is `await initJats()` (the CLI performs it for every
+command):
+
+```ts
+await initJats();
+parse("H_2O").toJats();   // <alternatives …><math …>…</math><inline-graphic …/></alternatives>
+```
+
 ## Usage
 
 ```ts

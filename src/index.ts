@@ -27,6 +27,7 @@ import "./formatter/mathml.js";
 import "./formatter/html.js";
 import "./formatter/latex.js";
 import "./formatter/omml.js";
+import "./formatter/jats.js";
 import "./wire/to-wire.js";
 
 // Linter check registration happens as a side effect of this import
@@ -67,6 +68,7 @@ export { MathmlFormatter, renderMathml } from "./formatter/mathml.js";
 export { HtmlFormatter } from "./formatter/html.js";
 export { LatexFormatter } from "./formatter/latex.js";
 export { renderOmml } from "./formatter/omml.js";
+export { renderJats, initJats } from "./formatter/jats.js";
 export { parseSmiles, writeSmiles, parseSmarts, parseMolfile, writeMolfile };
 export { parseReactionSmiles, writeReactionSmiles };
 export { parseSdf, writeSdf };

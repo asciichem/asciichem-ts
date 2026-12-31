@@ -31,6 +31,7 @@ import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
 import { LatexFormatter } from "./formatter/latex.js";
 import { formulaToCml, initCml, parseCmlToFormula, CmlError } from "./cml.js";
+import { initJats } from "./formatter/jats.js";
 import { runLinter } from "./linter.js";
 import { inchiEngine, identityFor, EngineMissingError } from "./inchi.js";
 import { knownConvention, validIdentifier } from "./identifiers.js";
@@ -237,12 +238,13 @@ export async function runCli(
   io: CliIo,
   deps: CliDeps = {},
 ): Promise<number> {
-  // The CML and citation paths share one leptris warm-up; the
+  // The CML, JATS and citation paths share one leptris warm-up; the
   // dispatcher owns it so every command sees a ready engine. The
   // chemomer engine registers itself when the optional extra is
   // installed; without it the identity command fails with exit 5
   // guidance (the reference's missing-engine posture).
   await initCml();
+  await initJats();
   if (chemomerAvailable()) await registerChemomerEngine();
 
   const [command, ...rest] = argv;
@@ -461,6 +463,8 @@ function render(record: Node, format: string): string {
       return record.accept(new LatexFormatter());
     case "omml":
       return record.toOmml();
+    case "jats":
+      return record.toJats();
     // An unknown or unshipped formatter is the format family (exit 2),
     // the reference's `unknown formatter` shape.
     default:
