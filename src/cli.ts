@@ -36,6 +36,7 @@ import {
   Substance,
   citationXml,
 } from "./index.js";
+import { balance, mass, oxidation, formatMass, formatOxidation, QuantitiesError } from "./quantities.js";
 import type { Fetch } from "./resolver/adapter.js";
 
 // The parse-family error: an unknown convert format. Emit-side
@@ -98,6 +99,7 @@ export interface CliDeps {
 // descriptions (help and tree themselves excluded, as Thor's tree
 // lists).
 const COMMANDS: readonly { name: string; description: string }[] = [
+  { name: "balance", description: "Balance a reaction (smallest positive integer coefficients)" },
   { name: "cite", description: "Resolve a substance and emit a dataset-type Relaton bibitem (XML)" },
   {
     name: "convert",
@@ -109,6 +111,8 @@ const COMMANDS: readonly { name: string; description: string }[] = [
     description: "Derive InChI/InChIKey locally from the structure (offline; requires an InChI engine)",
   },
   { name: "lint", description: "Run chemistry checks; exit 1 on error, 0 if clean" },
+  { name: "mass", description: "Molar mass and exact (monoisotopic, isotope-aware) mass" },
+  { name: "oxidation", description: "Assign oxidation states from standard rules and charge conservation" },
   { name: "parse-cml", description: "Parse CML XML and emit AsciiChem text" },
   { name: "resolve", description: "Resolve a substance from a source (network; cached)" },
   { name: "roundtrip", description: "Parse and re-emit; exit non-zero if not equal" },
@@ -248,6 +252,9 @@ export async function runCli(
   const args = parseArgs(rest);
   let outcome: Failure | null | Promise<Failure | null>;
   switch (command) {
+    case "balance":
+      outcome = cmdBalance(args, io);
+      break;
     case "cite":
       outcome = cmdCite(args, io, deps);
       break;
@@ -259,6 +266,12 @@ export async function runCli(
       break;
     case "lint":
       outcome = cmdLint(args, io);
+      break;
+    case "mass":
+      outcome = cmdMass(args, io);
+      break;
+    case "oxidation":
+      outcome = cmdOxidation(args, io);
       break;
     case "parse-cml":
     case "parse_cml":
@@ -490,6 +503,107 @@ function cmdLint(args: ParsedArgs, io: CliIo): Failure | null {
     for (const diagnostic of diagnostics) emit(io.out, diagnostic.toString());
   }
   if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) return silent(1);
+  return null;
+}
+
+// -- quantities ---------------------------------------------------------
+
+// The -i/-f source for the quantitative commands. A missing source is
+// a Quantities error (the reference's `provide -i INPUT or -f FILE`).
+function quantitySource(args: ParsedArgs, io: CliIo): string | undefined {
+  return sourceText(args, io.stdin);
+}
+
+function quantityFailure(error: unknown): Failure {
+  return failure(1, "Quantities error: ", error);
+}
+
+function cmdBalance(args: ParsedArgs, io: CliIo): Failure | null {
+  const source = quantitySource(args, io);
+  if (source === undefined) return quantityFailure("provide -i INPUT or -f FILE");
+  let formula: Formula;
+  try {
+    formula = balance(source);
+  } catch (error) {
+    if (error instanceof ParseError || error instanceof QuantitiesError) return quantityFailure(error);
+    throw error;
+  }
+  if (hasFlag(args, "json")) {
+    const reaction = formula.nodes.find((node): node is Reaction => node instanceof Reaction);
+    const payload = {
+      balanced: formula.toText(),
+      reactants: sidePayload(reaction?.reactants ?? []),
+      products: sidePayload(reaction?.products ?? []),
+    };
+    emit(io.out, `${JSON.stringify(payload, null, 2)}\n`);
+  } else {
+    emit(io.out, formula.toText());
+  }
+  return null;
+}
+
+function sidePayload(molecules: Molecule[]): { formula: string; coefficient: number }[] {
+  return molecules.map((molecule) => ({
+    formula: molecule.toText().replace(/^\d+/, ""),
+    coefficient: molecule.stoichiometricCoefficient(),
+  }));
+}
+
+function cmdMass(args: ParsedArgs, io: CliIo): Failure | null {
+  const source = quantitySource(args, io);
+  if (source === undefined) return quantityFailure("provide -i INPUT or -f FILE");
+  let result;
+  try {
+    result = mass(source);
+  } catch (error) {
+    if (error instanceof ParseError || error instanceof QuantitiesError) return quantityFailure(error);
+    throw error;
+  }
+  if (hasFlag(args, "json")) {
+    const payload = {
+      formula: result.formula,
+      molar_mass: result.molarMass,
+      exact_mass: result.exactMass,
+      composition: result.composition.map((row) => ({
+        element: row.element,
+        count: row.count,
+        mass_fraction: row.massFraction,
+      })),
+    };
+    emit(io.out, `${JSON.stringify(payload, null, 2)}\n`);
+  } else {
+    emit(io.out, formatMass(result));
+  }
+  return null;
+}
+
+function cmdOxidation(args: ParsedArgs, io: CliIo): Failure | null {
+  const source = quantitySource(args, io);
+  if (source === undefined) return quantityFailure("provide -i INPUT or -f FILE");
+  let result;
+  try {
+    result = oxidation(source);
+  } catch (error) {
+    if (error instanceof ParseError || error instanceof QuantitiesError) return quantityFailure(error);
+    throw error;
+  }
+  if (hasFlag(args, "json")) {
+    const payload = {
+      formula: result.formula,
+      atoms: result.atoms.map((atom) => ({
+        index: atom.index,
+        element: atom.element,
+        oxidation_state: atom.oxidationState,
+      })),
+      by_element: result.byElement.map((row) => ({
+        element: row.element,
+        oxidation_state: row.oxidationState,
+      })),
+    };
+    emit(io.out, `${JSON.stringify(payload, null, 2)}\n`);
+  } else {
+    emit(io.out, formatOxidation(result));
+  }
   return null;
 }
 
