@@ -7,11 +7,14 @@ import {
   Adduct,
   Atom,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Node,
@@ -184,6 +187,18 @@ export class StructuralSvgFormatter implements Visitor<string> {
 
   visitAdduct(adduct: Adduct): string {
     return new SvgFormatter().render(adduct);
+  }
+
+  visitElectron(electron: Electron): string {
+    return new SvgFormatter().render(electron);
+  }
+
+  visitHalfCell(halfCell: HalfCell): string {
+    return new SvgFormatter().render(halfCell);
+  }
+
+  visitCell(cell: Cell): string {
+    return new SvgFormatter().render(cell);
   }
 
   visitMolecule(molecule: Molecule): string {

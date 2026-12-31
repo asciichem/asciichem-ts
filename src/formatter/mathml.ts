@@ -10,16 +10,20 @@ import {
   Atom,
   Bond,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Node,
   Reaction,
   ReactionCascade,
+  ReactionTerm,
   Spectrum,
   Text,
   Visitor,
@@ -146,6 +150,35 @@ export class MathmlFormatter implements Visitor<XmlElement> {
       children.push(component.accept(this));
     });
     return el("mrow", undefined, children);
+  }
+
+  // The free electron (grammar v0.12.0): `e` with the charge as a
+  // superscript, mirroring the atom charge rendering.
+  visitElectron(electron: Electron): XmlElement {
+    const children: XmlElement[] = [];
+    if (electron.coefficient !== undefined) children.push(mn(electron.coefficient));
+    const superNode = this.chargeRow(electron.charge) ?? mo(electron.charge);
+    children.push(el("msup", undefined, [mi("e"), superNode]));
+    return el("mrow", undefined, children);
+  }
+
+  // One half-cell: the species joined by the phase boundary `|`.
+  visitHalfCell(halfCell: HalfCell): XmlElement {
+    const children: XmlElement[] = [];
+    halfCell.species.forEach((species, index) => {
+      if (index > 0) children.push(mo("|"));
+      children.push(species.accept(this));
+    });
+    return el("mrow", undefined, children);
+  }
+
+  // The electrochemical cell: two half-cells joined by `||`.
+  visitCell(cell: Cell): XmlElement {
+    return el("mrow", undefined, [
+      cell.left.accept(this),
+      mo("||"),
+      cell.right.accept(this),
+    ]);
   }
 
   visitMolecule(molecule: Molecule): XmlElement {
@@ -384,7 +417,7 @@ export class MathmlFormatter implements Visitor<XmlElement> {
     return `<?xml version="1.0" encoding="UTF-8"?>\n${xml}\n`;
   }
 
-  private addTerms(parent: XmlElement[], terms: Molecule[]): void {
+  private addTerms(parent: XmlElement[], terms: ReactionTerm[]): void {
     terms.forEach((term, index) => {
       if (index > 0) parent.push(mo("+"));
       parent.push(term.accept(this));

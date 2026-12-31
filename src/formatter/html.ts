@@ -13,11 +13,14 @@ import {
   Atom,
   Bond,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Node,
@@ -49,6 +52,21 @@ export class HtmlFormatter implements Visitor<string> {
 
   visitAdduct(adduct: Adduct): string {
     return adduct.components.map((c) => this.render(c)).join("&middot;");
+  }
+
+  // The free electron (grammar v0.12.0): coefficient, `e`, charge as a
+  // superscript.
+  visitElectron(electron: Electron): string {
+    const prefix = electron.coefficient === undefined || electron.coefficient === "" ? "" : escape(electron.coefficient);
+    return `${prefix}e<sup>${escape(electron.charge)}</sup>`;
+  }
+
+  visitHalfCell(halfCell: HalfCell): string {
+    return halfCell.species.map((s) => this.render(s)).join(" | ");
+  }
+
+  visitCell(cell: Cell): string {
+    return `${this.render(cell.left)} || ${this.render(cell.right)}`;
   }
 
   visitMolecule(molecule: Molecule): string {

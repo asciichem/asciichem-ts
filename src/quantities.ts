@@ -12,6 +12,7 @@ import {
   Adduct,
   Atom,
   Bond,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
@@ -19,6 +20,7 @@ import {
   Molecule,
   Reaction,
   ReactionCascade,
+  ReactionTerm,
   Text,
   type Node,
 } from "./model.js";
@@ -76,6 +78,9 @@ function walkComposition(node: Node, tally: Tally, mult: number, top: boolean): 
     for (const child of node.nodes) walkComposition(child, tally, mult * groupMultiplier(node), false);
   } else if (node instanceof Adduct) {
     for (const component of node.components) walkComposition(component, tally, mult, false);
+  } else if (node instanceof Electron) {
+    const coefficient = top ? 1 : node.stoichiometricCoefficient();
+    tally.charge += node.chargeValue() * mult * coefficient;
   } else if (node instanceof Atom) {
     walkAtom(node, tally, mult);
   } else if (
@@ -205,7 +210,7 @@ export function balance(input: string | Formula): Formula {
   if (reaction === undefined) {
     throw new QuantitiesError("cannot balance: the input is not a reaction (expected ->)");
   }
-  const species: Molecule[] = [...reaction.reactants, ...reaction.products];
+  const species: ReactionTerm[] = [...reaction.reactants, ...reaction.products];
   const reactantCount = reaction.reactants.length;
   const coefficients = solveBalance(species, reactantCount);
   const reactants = reaction.reactants.map((molecule, index) =>
@@ -218,7 +223,7 @@ export function balance(input: string | Formula): Formula {
   return new Formula(formula.nodes.map((node) => (node === reaction ? balanced : node)));
 }
 
-function solveBalance(species: Molecule[], reactantCount: number): number[] {
+function solveBalance(species: ReactionTerm[], reactantCount: number): number[] {
   const compositions = species.map((node) => speciesComposition(node));
   const rows = constraintRows(compositions, reactantCount);
   const basis = nullspace(rows, species.length);
@@ -295,7 +300,7 @@ function rowReduce(matrix: Rational[][], ncols: number): number[] {
   return pivotCols;
 }
 
-function positiveIntegers(vector: Rational[], species: Molecule[]): number[] {
+function positiveIntegers(vector: Rational[], species: ReactionTerm[]): number[] {
   let integers = toIntegers(vector);
   if (integers.every((value) => value <= 0n)) {
     integers = integers.map((value) => (value < 0n ? -value : value));
@@ -320,7 +325,11 @@ function toIntegers(vector: Rational[]): bigint[] {
 
 // Immutable coefficient replacement: the balanced Formula is a new
 // tree, the input model stays untouched.
-function withCoefficient(molecule: Molecule, coefficient: number): Molecule {
+function withCoefficient(term: ReactionTerm, coefficient: number): ReactionTerm {
+  if (term instanceof Electron) {
+    return new Electron(coefficient > 1 ? String(coefficient) : undefined, term.charge);
+  }
+  const molecule = term;
   return new Molecule(
     molecule.nodes,
     coefficient > 1 ? String(coefficient) : undefined,

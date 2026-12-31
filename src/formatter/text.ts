@@ -6,17 +6,21 @@ import {
   Atom,
   Bond,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   MechanismStep,
   Molecule,
   Node,
   Reaction,
   ReactionCascade,
+  ReactionTerm,
   Spectrum,
   StateKind,
   Text,
@@ -40,6 +44,21 @@ export class TextFormatter implements Visitor<string> {
 
   visitAdduct(adduct: Adduct): string {
     return adduct.components.map((c) => this.render(c)).join(" . ");
+  }
+
+  // The free electron (grammar v0.12.0): canonical `e^-`.
+  visitElectron(electron: Electron): string {
+    return `${electron.coefficient ?? ""}e^${electron.charge}`;
+  }
+
+  // One half-cell: the species joined by the phase boundary `|`.
+  visitHalfCell(halfCell: HalfCell): string {
+    return halfCell.species.map((s) => this.render(s)).join(" | ");
+  }
+
+  // The electrochemical cell: two half-cells joined by `||`.
+  visitCell(cell: Cell): string {
+    return `${this.render(cell.left)} || ${this.render(cell.right)}`;
   }
 
   visitMolecule(molecule: Molecule): string {
@@ -246,7 +265,7 @@ export class TextFormatter implements Visitor<string> {
     return node.accept(this);
   }
 
-  private renderTerms(terms: Molecule[]): string {
+  private renderTerms(terms: ReactionTerm[]): string {
     return terms.map((n) => this.render(n)).join(" + ");
   }
 

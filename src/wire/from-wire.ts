@@ -6,16 +6,20 @@ import {
   Bond,
   BondKind,
   BracketKind,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Identifier,
   Adduct, Molecule,
   ArrowKind,
   Reaction,
   ReactionCascade,
+  ReactionTerm,
   Mechanism,
   MechanismFlow,
   MechanismStep,
@@ -43,6 +47,8 @@ const CORE_INGEST_TYPES = new Set([
   "text",
   "mechanism",
   "crystal",
+  "electron",
+  "cell",
 ]);
 
 export function fromModelJSON(json: string | WireNode): Formula {
@@ -107,6 +113,25 @@ function fromNode(wire: AnyWire): Node {
         }),
       );
     }
+    case "electron":
+      return new Electron(
+        optionalString(wire.coefficient),
+        wire.charge === "+" ? "+" : "-",
+      );
+    case "cell": {
+      const halfCell = (species: unknown): HalfCell => {
+        const list = ((species as AnyWire[] | undefined) ?? []).map(fromNode);
+        return new HalfCell(
+          list.map((component) => {
+            if (!(component instanceof Molecule)) {
+              throw new ParseError("cell half-cell species is not a molecule");
+            }
+            return component;
+          }),
+        );
+      };
+      return new Cell(halfCell(wire.left), halfCell(wire.right));
+    }
     case "molecule": {
       const molecule = new Molecule(
         (wire.nodes as AnyWire[]).map(fromNode),
@@ -129,8 +154,8 @@ function fromNode(wire: AnyWire): Node {
     case "reaction": {
       const conditions = wire.conditions as AnyWire | undefined;
       return new Reaction(
-        (wire.reactants as AnyWire[]).map(fromNode) as Molecule[],
-        (wire.products as AnyWire[]).map(fromNode) as Molecule[],
+        (wire.reactants as AnyWire[]).map(fromNode) as ReactionTerm[],
+        (wire.products as AnyWire[]).map(fromNode) as ReactionTerm[],
         (wire.arrow as ArrowKind) ?? "forward",
         conditions
           ? new ReactionConditions(

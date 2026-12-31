@@ -33,13 +33,13 @@ import { ParseError } from "../errors.js";
 // Version the vendored artifact was built from; load fails loudly on
 // drift so the engine never runs a stale grammar (mirrors
 // PargEngine::PARG_GRAMMAR_VERSION in asciichem-ruby).
-const PARG_GRAMMAR_VERSION = "0.11.0";
+const PARG_GRAMMAR_VERSION = "0.12.0";
 
 // SHA-256 of the vendored artifact bytes — pins the vendored revision
 // byte-exactly (parsanol's own checksum verifies the artifact's
 // grammar-source integrity; this pins the vendored copy).
 const ARTIFACT_SHA256 =
-  "4f6c4fdecacbfff720dbdd755b4b5654effd4818390a57d5f4b5df3e2ec9ac01";
+  "713707cd6a18f69488f6b656cf61783cbfd5efe24261699f2ea27fc4140b8025";
 
 const ENTRY = "formula";
 
@@ -224,6 +224,8 @@ function adaptFormulaNode(node: unknown): unknown {
   }
   if (n["annotated_molecule"] !== undefined) return adaptAnnotated(unwrapKeyStrict(n, "annotated_molecule", "formula node"));
   if (n["adduct"] !== undefined) return adaptAdduct(unwrapKeyStrict(n, "adduct", "formula node"));
+  if (n["cell"] !== undefined) return adaptCell(unwrapKeyStrict(n, "cell", "formula node"));
+  if (n["electron"] !== undefined) return adaptElectron(unwrapKeyStrict(n, "electron", "formula node"));
   if (n["molecule"] !== undefined) return adaptMolecule(unwrapKeyStrict(n, "molecule", "formula node"));
   if (n["reaction"] !== undefined) return adaptReaction(unwrapKeyStrict(n, "reaction", "formula node"));
   if (n["cascade"] !== undefined) return adaptCascade(unwrapKeyStrict(n, "cascade", "formula node"));
@@ -279,6 +281,35 @@ function adaptAdduct(node: ShapeNode): unknown {
       const inner = unwrapKeyStrict(c, "molecule", "adduct component");
       return { dot: slice(c["dot"]), molecule: adaptMolecule(inner) };
     }),
+  };
+}
+
+function adaptElectron(node: ShapeNode): unknown {
+  return {
+    kind: "electron",
+    coefficient: wrappedSlice(node["coefficient"]),
+    charge: slice(node["charge"]) ?? "-",
+  };
+}
+
+function adaptHalfCell(node: ShapeNode): unknown[] {
+  const lead = unwrapKeyStrict(node, "molecule", "half cell");
+  const rest = Array.isArray(node["rest"]) ? (node["rest"] as unknown[]) : [];
+  return [
+    adaptMolecule(lead),
+    ...rest.map((item) =>
+      adaptMolecule(unwrapKeyStrict(item as ShapeNode, "molecule", "half cell species")),
+    ),
+  ];
+}
+
+function adaptCell(node: ShapeNode): unknown {
+  const left = unwrapKeyStrict(node, "left", "cell");
+  const right = unwrapKeyStrict(node, "right", "cell");
+  return {
+    kind: "cell",
+    left: adaptHalfCell(unwrapKeyStrict(left, "half_cell", "cell")),
+    right: adaptHalfCell(unwrapKeyStrict(right, "half_cell", "cell")),
   };
 }
 
@@ -390,9 +421,11 @@ function adaptTerms(node: unknown): unknown[] {
   const items = Array.isArray(node) ? node : [node];
   return items.map((item) => {
     const plus = unwrapKey(item, "plus_term");
-    const molecule = plus
-      ? (opt(plus["molecule"]) as ShapeNode | undefined)
-      : unwrapKey(item, "molecule");
+    const term: ShapeNode | undefined = plus ?? (opt(item) as ShapeNode | undefined);
+    if (term && opt(term["electron"]) !== undefined) {
+      return adaptElectron(unwrapKeyStrict(term, "electron", "term"));
+    }
+    const molecule = term ? (opt(term["molecule"]) as ShapeNode | undefined) : undefined;
     if (!molecule) throw new ParseError("term is missing its molecule");
     return adaptMolecule(molecule);
   });

@@ -7,11 +7,14 @@ import {
   Atom,
   Bond,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Node,
@@ -52,6 +55,18 @@ export class SvgFormatter implements Visitor<string> {
         return segments;
       }),
     ]);
+  }
+
+  visitElectron(electron: Electron): string {
+    return this.document([this.segmentsFor(electron)]);
+  }
+
+  visitHalfCell(halfCell: HalfCell): string {
+    return this.document([this.segmentsFor(halfCell)]);
+  }
+
+  visitCell(cell: Cell): string {
+    return this.document([this.segmentsFor(cell)]);
   }
 
   visitMolecule(molecule: Molecule): string {
@@ -132,6 +147,24 @@ export class SvgFormatter implements Visitor<string> {
       return segments;
     }
     if (node instanceof Atom) return this.atomSegments(node);
+    if (node instanceof Electron) {
+      const segments: Segment[] = [];
+      if (node.coefficient !== undefined) segments.push(seg(node.coefficient, 0));
+      segments.push(seg("e", 0), seg(node.charge, -6));
+      return segments;
+    }
+    if (node instanceof HalfCell) {
+      return node.species.flatMap((species, index) =>
+        index === 0 ? this.segmentsFor(species) : [seg(" | ", 0), ...this.segmentsFor(species)],
+      );
+    }
+    if (node instanceof Cell) {
+      return [
+        ...this.segmentsFor(node.left),
+        seg(" || ", 0),
+        ...this.segmentsFor(node.right),
+      ];
+    }
     if (node instanceof Group) {
       const segments: Segment[] = [seg(node.openChar, 0)];
       for (const child of node.nodes) segments.push(...this.segmentsFor(child));

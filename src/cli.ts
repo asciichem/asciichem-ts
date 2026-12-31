@@ -23,7 +23,7 @@ import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
 import { parseMhchem } from "./mhchem.js";
-import { Formula, Molecule, Reaction, ReactionCascade } from "./model.js";
+import { Formula, Molecule, Reaction, ReactionCascade, ReactionTerm } from "./model.js";
 import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
 import { LatexFormatter } from "./formatter/latex.js";
@@ -367,9 +367,15 @@ function moleculesIn(formula: Formula): Molecule[] {
   const molecules: Molecule[] = [];
   for (const node of formula.nodes) {
     if (node instanceof Reaction) {
-      molecules.push(...node.reactants, ...node.products);
+      for (const term of [...node.reactants, ...node.products]) {
+        if (term instanceof Molecule) molecules.push(term);
+      }
     } else if (node instanceof ReactionCascade) {
-      for (const step of node.steps) molecules.push(...step.reactants, ...step.products);
+      for (const step of node.steps) {
+        for (const term of [...step.reactants, ...step.products]) {
+          if (term instanceof Molecule) molecules.push(term);
+        }
+      }
     } else if (node instanceof Molecule) {
       molecules.push(node);
     }
@@ -555,7 +561,7 @@ function cmdBalance(args: ParsedArgs, io: CliIo): Failure | null {
   return null;
 }
 
-function sidePayload(molecules: Molecule[]): { formula: string; coefficient: number }[] {
+function sidePayload(molecules: ReactionTerm[]): { formula: string; coefficient: number }[] {
   return molecules.map((molecule) => ({
     formula: molecule.toText().replace(/^\d+/, ""),
     coefficient: molecule.stoichiometricCoefficient(),

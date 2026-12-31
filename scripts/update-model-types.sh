@@ -27,7 +27,9 @@ export type WireNode =
   | Atom
   | Bond
   | Calculation
+  | Cell
   | Crystal
+  | Electron
   | ElectronConfiguration
   | EmbeddedMath
   | Formula

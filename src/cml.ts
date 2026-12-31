@@ -50,7 +50,9 @@ import {
   Bond,
   BracketKind,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
@@ -61,6 +63,7 @@ import {
   Reaction,
   ReactionCascade,
   ReactionConditions,
+  ReactionTerm,
   Spectrum,
   Text,
   ZMatrix,
@@ -125,6 +128,8 @@ const ATOM_FIELDS: readonly (readonly [AtomExtensionField, string])[] = [
 // Top-level channel element names (the reference TopLevel::HANDLERS
 // element_name set).
 const TOP_LEVEL_ELEMENTS = [
+  "electron",
+  "cell",
   "electronConfiguration",
   "embeddedMath",
   "text",
@@ -313,6 +318,8 @@ export function toCml(nodes: readonly Node[]): string {
 // (round-trip-safe by construction); embedded math carries the raw
 // source (the backticks are re-added on read).
 function topLevelPayload(node: Node): { element: string; content: string } {
+  if (node instanceof Electron) return { element: "electron", content: node.toText() };
+  if (node instanceof Cell) return { element: "cell", content: node.toText() };
   if (node instanceof ElectronConfiguration) return { element: "electronConfiguration", content: node.toText() };
   if (node instanceof EmbeddedMath) return { element: "embeddedMath", content: node.source };
   if (node instanceof Mechanism) return { element: "mechanism", content: node.toText() };
@@ -565,13 +572,19 @@ function emitReaction(
   leptris.setAttributeSync(element, "type", reaction.arrow);
   let extensions = false;
   const reactantList = leptris.createElementSync(documentId, "reactantList");
-  for (const molecule of reaction.reactants) {
-    extensions = emitParticipant(documentId, ids, reactantList, "reactant", molecule) || extensions;
+  for (const term of reaction.reactants) {
+    extensions =
+      (term instanceof Electron
+        ? emitElectronParticipant(documentId, ids, reactantList, "reactant", term)
+        : emitParticipant(documentId, ids, reactantList, "reactant", term)) || extensions;
   }
   leptris.appendChildSync(element, reactantList);
   const productList = leptris.createElementSync(documentId, "productList");
-  for (const molecule of reaction.products) {
-    extensions = emitParticipant(documentId, ids, productList, "product", molecule) || extensions;
+  for (const term of reaction.products) {
+    extensions =
+      (term instanceof Electron
+        ? emitElectronParticipant(documentId, ids, productList, "product", term)
+        : emitParticipant(documentId, ids, productList, "product", term)) || extensions;
   }
   leptris.appendChildSync(element, productList);
   // The conditions channel rides the core wire natively (the
@@ -600,6 +613,36 @@ function emitConditionList(documentId: number, conditions: ReactionConditions): 
     leptris.appendChildSync(list, scalar);
   }
   return list;
+}
+
+// A reaction term's free electron (grammar v0.12.0): CML has no
+// electron species, so it rides as an atom-less molecule titled
+// `electron` (charge folded into the title when positive) with
+// `count` for the coefficient — the reference adapter's mapping.
+function emitElectronParticipant(
+  documentId: number,
+  ids: Ids,
+  list: number,
+  role: string,
+  electron: Electron,
+): boolean {
+  const participant = leptris.createElementSync(documentId, role);
+  const substance = leptris.createElementSync(documentId, "substance");
+  leptris.setAttributeSync(substance, "role", role);
+  const element = leptris.createElementSync(documentId, "molecule");
+  leptris.setAttributeSync(element, "id", ids.nextMolecule());
+  leptris.setAttributeSync(
+    element,
+    "title",
+    electron.charge === "-" ? "electron" : `electron:${electron.charge}`,
+  );
+  if (electron.coefficient !== undefined) {
+    leptris.setAttributeSync(element, "count", electron.coefficient);
+  }
+  leptris.appendChildSync(substance, element);
+  leptris.appendChildSync(participant, substance);
+  leptris.appendChildSync(list, participant);
+  return false;
 }
 
 function emitParticipant(
@@ -1032,8 +1075,8 @@ function readReaction(element: XNode, prefix: string): Reaction {
   const arrow = (["forward", "reverse", "equilibrium", "resonance", "donation", "removal"] as const).includes(arrowWire as Reaction["arrow"])
     ? (arrowWire as Reaction["arrow"])
     : "forward";
-  const reactants: Molecule[] = [];
-  const products: Molecule[] = [];
+  const reactants: ReactionTerm[] = [];
+  const products: ReactionTerm[] = [];
   let conditions: ReactionConditions | undefined;
   for (const childNode of element.children) {
     if (!isCore(childNode)) continue;
@@ -1083,7 +1126,7 @@ function readConditionList(element: XNode): ReactionConditions | undefined {
   return new ReactionConditions(above, below);
 }
 
-function readParticipant(element: XNode, prefix: string): Molecule {
+function readParticipant(element: XNode, prefix: string): ReactionTerm {
   const substance = childNamed(element, "substance");
   if (substance === undefined) {
     throw new CmlError(`CML wire violation: ${element.localName} without substance`);
@@ -1091,6 +1134,12 @@ function readParticipant(element: XNode, prefix: string): Molecule {
   const molecule = childNamed(substance, "molecule");
   if (molecule === undefined) {
     throw new CmlError("CML wire violation: substance without molecule");
+  }
+  const title = attr(molecule, "title");
+  const atomless = childrenNamed(molecule, "atomArray").length === 0;
+  if (atomless && (title === "electron" || title?.startsWith("electron:") === true)) {
+    const charge = title !== undefined && title.startsWith("electron:") ? (title.split(":")[1] === "+" ? "+" : "-") : "-";
+    return new Electron(attr(molecule, "count"), charge);
   }
   return readMolecule(molecule, prefix);
 }

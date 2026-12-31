@@ -11,7 +11,7 @@
 // Everything is computed; nothing mutates. A step whose value is not
 // a reaction (prose, "proton transfer") keeps a null reaction and
 // takes part in no links — never an error.
-import { Mechanism, MechanismFlow, Molecule, Node, Reaction, ReactionCascade } from "./model.js";
+import { Mechanism, MechanismFlow, Molecule, Node, Reaction, ReactionCascade, ReactionTerm } from "./model.js";
 import { parseText } from "./parser.js";
 import { AsciiChemError } from "./errors.js";
 
@@ -106,7 +106,7 @@ function sidesOf(reaction: Node | null): { reactants: string[]; products: string
 // Species names of one side, coefficient-free (the reference's
 // side_stoichiometry keys: the term's canonical text with its leading
 // integer stripped), in first-occurrence order.
-function sideKeys(side: readonly Molecule[]): string[] {
+function sideKeys(side: readonly ReactionTerm[]): string[] {
   const keys: string[] = [];
   for (const term of side) {
     const name = stripCoefficient(term.toText());

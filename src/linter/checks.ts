@@ -13,9 +13,11 @@
 import {
   Atom,
   Crystal,
+  Electron,
   Group,
   Molecule,
   Reaction,
+  ReactionTerm,
 } from "../model.js";
 import { buildGraph } from "../structure.js";
 import { bondOrderSum } from "../perception.js";
@@ -58,6 +60,7 @@ function enumerateAtoms(node: unknown, multiplier: number): Counts | null {
     return { [node.element]: count };
   }
   if (node instanceof Molecule) return enumerateMany(node.nodes, multiplier * node.stoichiometricCoefficient());
+  if (node instanceof Electron) return {};
   if (node instanceof Group) {
     const mult = node.multiplicity === undefined ? NaN : Number(node.multiplicity);
     const groupMultiplier = (Number.isInteger(mult) && mult > 0 ? mult : 1) * multiplier;
@@ -98,6 +101,7 @@ function enumerateCharge(node: unknown): number | null {
     return inner === null ? null : inner * multiplier;
   }
   if (node instanceof Molecule) return sumCharge(node.nodes);
+  if (node instanceof Electron) return node.chargeValue();
   return 0;
 }
 
@@ -156,7 +160,7 @@ const balanceCheck: LintCheck = (formula) => {
   return diagnostics;
 };
 
-function countSide(molecules: readonly Molecule[]): Counts | null {
+function countSide(molecules: readonly ReactionTerm[]): Counts | null {
   const counts: Counts = {};
   for (const molecule of molecules) {
     const own = enumerateAtoms(molecule, 1);
@@ -255,7 +259,7 @@ const chargeBalanceCheck: LintCheck = (formula) => {
   return diagnostics;
 };
 
-function totalCharge(molecules: readonly Molecule[]): number | null {
+function totalCharge(molecules: readonly ReactionTerm[]): number | null {
   let total = 0;
   for (const molecule of molecules) {
     const charge = enumerateCharge(molecule);
