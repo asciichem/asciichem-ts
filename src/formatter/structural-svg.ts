@@ -18,6 +18,10 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   Spectrum,
@@ -299,6 +303,18 @@ export class StructuralSvgFormatter implements Visitor<string> {
     return this.render(node);
   }
   visitMechanism(node: Mechanism): string {
+    return this.render(node);
+  }
+  visitPolymer(node: Polymer): string {
+    return this.render(node);
+  }
+  visitPolymerBlock(node: PolymerBlock): string {
+    return this.render(node);
+  }
+  visitPeptide(node: Peptide): string {
+    return this.render(node);
+  }
+  visitNucleicAcid(node: NucleicAcid): string {
     return this.render(node);
   }
   visitGroup(node: Group): string {

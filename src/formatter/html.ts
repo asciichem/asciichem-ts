@@ -24,6 +24,10 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   Spectrum,
@@ -240,8 +244,49 @@ export class HtmlFormatter implements Visitor<string> {
     return parts.join("");
   }
 
+  // -- Polymers and biologics (asciichem-ruby#353) ----------------------
+  //
+  // Polymer repeat units render as `[ … ]<sub>n</sub>` joined by the
+  // adduct connective; peptides and nucleic acids render as a sequence
+  // row in chemical order with terminal caps.
+
+  visitPolymer(polymer: Polymer): string {
+    const parts: string[] = ['<span class="asciichem-polymer">'];
+    if (polymer.name !== undefined) {
+      parts.push(`<span class="asciichem-name">[${escape(polymer.name)}]</span>`);
+    }
+    const fallback = polymer.params?.["n"];
+    const units = polymer.blocks.map(
+      (block) => `[${this.renderBlockBody(block)}]${this.blockSubscript(block, fallback)}`,
+    );
+    parts.push(units.join("&middot;"));
+    parts.push("</span>");
+    return parts.join("");
+  }
+
+  visitPolymerBlock(block: PolymerBlock): string {
+    return `[${this.renderBlockBody(block)}]${this.blockSubscript(block, undefined)}`;
+  }
+
+  visitPeptide(peptide: Peptide): string {
+    return sequenceSpan("asciichem-peptide", peptide.name, peptide.sequenceTokens());
+  }
+
+  visitNucleicAcid(node: NucleicAcid): string {
+    return sequenceSpan("asciichem-nucleic-acid", node.name, node.sequenceTokens());
+  }
+
   render(node: Node): string {
     return node.accept(this);
+  }
+
+  private renderBlockBody(block: PolymerBlock): string {
+    return block.nodes.map((node) => this.render(node)).join("");
+  }
+
+  private blockSubscript(block: PolymerBlock, fallback: string | undefined): string {
+    const subscript = block.count !== undefined ? block.count : fallback;
+    return subscript !== undefined ? `<sub>${escape(subscript)}</sub>` : "";
   }
 
   // Minimal HTML escaper. The model content is plain text (digits,
@@ -276,6 +321,14 @@ function escape(value: string | undefined): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function sequenceSpan(cssClass: string, name: string | undefined, tokens: string[]): string {
+  const parts: string[] = [`<span class="${cssClass}">`];
+  if (name !== undefined) parts.push(`<span class="asciichem-name">[${escape(name)}]</span>`);
+  parts.push(escape(tokens.join("-")));
+  parts.push("</span>");
+  return parts.join("");
 }
 
 registerRenderer<string>("html", (node) => node.accept(new HtmlFormatter()));

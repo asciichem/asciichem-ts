@@ -18,6 +18,10 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   ARROW_KINDS,
   Reaction,
   ReactionCascade,
@@ -125,6 +129,29 @@ export class SvgFormatter implements Visitor<string> {
     return this.document([this.segmentsFor(node)]);
   }
 
+  // -- Polymers and biologics (asciichem-ruby#353) ----------------------
+  //
+  // The linear SVG draws text rows. Polymer repeat units render as
+  // bracket-and-subscript glyph text (`[CH_2-CH_2]_1000`), blocks
+  // joined by the adduct `·`; peptides and nucleic acids render as
+  // sequence letter rows in chemical order with terminal caps.
+
+  visitPolymer(node: Polymer): string {
+    return this.document([[seg(polymerGlyph(node), 0)]]);
+  }
+
+  visitPolymerBlock(node: PolymerBlock): string {
+    return this.document([[seg(polymerBlockGlyph(node, undefined), 0)]]);
+  }
+
+  visitPeptide(node: Peptide): string {
+    return this.document([[seg(node.sequenceTokens().join("-"), 0)]]);
+  }
+
+  visitNucleicAcid(node: NucleicAcid): string {
+    return this.document([[seg(node.sequenceTokens().join("-"), 0)]]);
+  }
+
   private segmentsFor(node: Node): Segment[] {
     if (node instanceof Formula) {
       return node.nodes.flatMap((n) => this.segmentsFor(n));
@@ -222,6 +249,10 @@ export class SvgFormatter implements Visitor<string> {
       // crystals (never just the first line).
       return [seg(node.toText(), 0)];
     }
+    if (node instanceof Polymer) return [seg(polymerGlyph(node), 0)];
+    if (node instanceof PolymerBlock) return [seg(polymerBlockGlyph(node, undefined), 0)];
+    if (node instanceof Peptide) return [seg(node.sequenceTokens().join("-"), 0)];
+    if (node instanceof NucleicAcid) return [seg(node.sequenceTokens().join("-"), 0)];
     return [seg(node.toText(), 0)];
   }
 
@@ -268,6 +299,61 @@ export class SvgFormatter implements Visitor<string> {
 
 function seg(text: string, dy: number): Segment {
   return { text, dy, size: dy === 0 ? FONT_SIZE : FONT_SIZE * 0.72 };
+}
+
+// The linear-SVG glyph text of a polymer: `[body]_sub` per block,
+// joined by the adduct `·`; the block count wins over the polymer n.
+function polymerGlyph(polymer: Polymer): string {
+  const fallback = polymer.params?.["n"];
+  return polymer.blocks.map((block) => polymerBlockGlyph(block, fallback)).join(" · ");
+}
+
+function polymerBlockGlyph(block: PolymerBlock, fallback: string | undefined): string {
+  const body = block.nodes.map((node) => svgLinearText(node)).join("");
+  const subscript = block.count !== undefined ? block.count : fallback;
+  return subscript !== undefined ? `[${body}]_${subscript}` : `[${body}]`;
+}
+
+// The reference Svg formatter's plain-text rendering of a node (the
+// repeat-unit body and sequence rows are glyph text, not typeset
+// sub/superscripts).
+function svgLinearText(node: Node): string {
+  if (node instanceof Molecule) {
+    const prefix = node.coefficient ?? "";
+    const stereo = node.stereo ? `(${node.stereoLetter})-` : "";
+    const body = node.nodes.map(svgLinearText).join("");
+    const phase = node.phase !== undefined ? PHASE_SPELLINGS[node.phase] : "";
+    const state = node.state === "precipitate" ? "↓" : node.state === "gas" ? "↑" : "";
+    return `${stereo}${prefix}${body}${phase}${state}`;
+  }
+  if (node instanceof Atom) {
+    const parts: string[] = [];
+    if (node.isotope !== undefined) parts.push(`^${node.isotope}`);
+    if (node.atomicNumber !== undefined) parts.push(`_${node.atomicNumber}`);
+    parts.push(node.element);
+    if (node.subscript !== undefined) parts.push(`_${node.subscript}`);
+    if (node.charge !== undefined) parts.push(`^${node.charge}`);
+    else if (node.oxidationState !== undefined) parts.push(`^(${node.oxidationState})`);
+    else if (node.superscript !== undefined) parts.push(`^${node.superscript}`);
+    if (node.ringClosures !== undefined) parts.push(node.ringClosures);
+    return parts.join("");
+  }
+  if (node instanceof Group) {
+    const body = node.nodes.map(svgLinearText).join("");
+    const suffix = node.multiplicity !== undefined ? `_${node.multiplicity}` : "";
+    return `${node.openChar}${body}${node.closeChar}${suffix}`;
+  }
+  if (node instanceof Bond) return node.ascii;
+  if (node instanceof Reaction) {
+    const left = node.reactants.map(svgLinearText).join(" + ");
+    const right = node.products.map(svgLinearText).join(" + ");
+    const conds = node.conditions;
+    if (conds === undefined) return `${left} ${node.arrowAscii} ${right}`;
+    const above = conds.above !== undefined ? `[${conds.above}]` : "";
+    const below = conds.below !== undefined ? `[${conds.below}]` : "";
+    return `${left} ${node.arrowAscii}${above}${below} ${right}`;
+  }
+  return node.toText();
 }
 
 function bondGlyph(bond: Bond): string {

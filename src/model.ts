@@ -107,6 +107,10 @@ export interface Visitor<T> {
   visitCalculation(node: Calculation): T;
   visitZMatrix(node: ZMatrix): T;
   visitMechanism(node: Mechanism): T;
+  visitPolymer(node: Polymer): T;
+  visitPolymerBlock(node: PolymerBlock): T;
+  visitPeptide(node: Peptide): T;
+  visitNucleicAcid(node: NucleicAcid): T;
 }
 
 // Formatter registry: formatter modules register themselves on import
@@ -823,5 +827,263 @@ export class Mechanism extends Node {
   }
   accept<T>(visitor: Visitor<T>): T {
     return visitor.visitMechanism(this);
+  }
+}
+
+// -- polymers and biologics (grammar v0.14.0) ----------------------------
+
+/// The canonical polymer parameter order for the Text formatter and
+/// renderers (the Ruby Polymer::PARAM_ORDER).
+export const POLYMER_PARAM_ORDER = [
+  "n",
+  "head",
+  "tail",
+  "dispersity",
+  "tacticity",
+  "type",
+  "ratio",
+] as const;
+
+/// One repeat-unit block of a Polymer: an optional name, an optional
+/// block degree of polymerization (`count`), and the repeat-unit
+/// fragment nodes (`block[PS](n=100){CH_2-CH(C_6H_5)}`).
+export class PolymerBlock extends Node {
+  readonly type = "polymer-block";
+  constructor(
+    readonly name?: string,
+    readonly count?: string,
+    readonly nodes: Node[] = [],
+  ) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitPolymerBlock(this);
+  }
+  // Repeat-unit boundaries are not traversed: element/valence linters
+  // (and any other walker) skip inside repeat units.
+  children(): Node[] {
+    return [];
+  }
+  diagnosticLabel(): string {
+    return `PolymerBlock(${this.name ?? "unnamed"})`;
+  }
+}
+
+/// A polymer: one or more repeat-unit blocks with a degree of
+/// polymerization and optional metadata (asciichem-ruby#353).
+///
+/// Syntax:
+///   polymer[PE](n=1000,head=H,tail=H){CH_2-CH_2}
+///   polymer[PS-b-PMMA](n=2){
+///     block[PS](n=100){CH_2-CH(C_6H_5)} . block[PMMA](n=200){CH_2-C(CH_3)(CO_2CH_3)}
+///   }
+///
+/// `params` keeps only the authored key/value pairs (string keys,
+/// authored order); the canonical Text output orders them through
+/// POLYMER_PARAM_ORDER.
+export class Polymer extends Node {
+  readonly type = "polymer";
+  static readonly PARAM_ORDER = POLYMER_PARAM_ORDER;
+  constructor(
+    readonly name?: string,
+    readonly params: Record<string, string> = {},
+    readonly blocks: PolymerBlock[] = [],
+  ) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitPolymer(this);
+  }
+  children(): Node[] {
+    return [];
+  }
+  diagnosticLabel(): string {
+    return `Polymer(${this.name ?? "unnamed"})`;
+  }
+}
+
+/// One amino-acid residue of a Peptide: a three-letter IUPAC code plus
+/// an optional modification prefix/suffix (`D`, `Ac`, `NH2`).
+export class PeptideResidue {
+  constructor(
+    readonly code: string,
+    public modification?: string,
+  ) {}
+}
+
+export type PeptideDirection = "N->C" | "C->N";
+
+/// A peptide sequence in N to C direction (asciichem-ruby#353).
+///
+/// Syntax:
+///   peptide[glucagon](direction=N->C){His-Ser-Gln}
+///   peptide[d-Ala-d-Ala](direction=N->C,N=H,C=OH){D-Ala-D-Ala}
+///
+/// `residues` stays in authored order; `direction` says which way the
+/// written sequence reads (`C->N` reverses the chemical N→C order the
+/// renderers typeset).
+export class Peptide extends Node {
+  readonly type = "peptide";
+  static readonly DIRECTIONS: readonly PeptideDirection[] = ["N->C", "C->N"];
+  static readonly DEFAULT_DIRECTION: PeptideDirection = "N->C";
+  /// Three-letter IUPAC residue symbols: the 20 standard amino acids
+  /// plus selenocysteine (Sec) and pyrrolysine (Pyl).
+  static readonly RESIDUE_CODES: readonly string[] = [
+    "Ala", "Arg", "Asn", "Asp", "Cys", "Gln", "Glu", "Gly", "His", "Ile",
+    "Leu", "Lys", "Met", "Phe", "Pro", "Ser", "Thr", "Trp", "Tyr", "Val",
+    "Sec", "Pyl",
+  ];
+  /// Modifiers written after the residue (`Ala-NH2`); every other
+  /// modifier is a prefix (`D-Ala`, `Ac-Ala`, `Boc-Ala`, `Fmoc-Ala`).
+  static readonly SUFFIX_MODIFIERS: readonly string[] = ["NH2", "OH"];
+  static readonly PREFIX_MODIFIERS: readonly string[] = ["D", "L", "Ac", "Boc", "Fmoc"];
+
+  constructor(
+    readonly name?: string,
+    readonly direction: PeptideDirection = Peptide.DEFAULT_DIRECTION,
+    readonly nCap?: string,
+    readonly cCap?: string,
+    readonly residues: PeptideResidue[] = [],
+  ) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitPeptide(this);
+  }
+  children(): Node[] {
+    return [];
+  }
+  diagnosticLabel(): string {
+    return `Peptide(${this.name ?? "unnamed"})`;
+  }
+
+  /// Residues in chemical N→C order: the authored list reads in the
+  /// declared direction, so `C->N` reverses it.
+  nToCResidues(): PeptideResidue[] {
+    return this.direction === "C->N" ? [...this.residues].reverse() : this.residues;
+  }
+
+  /// Sequence typography tokens in N→C order: the N-terminal cap, the
+  /// residue labels, and the C-terminal cap.
+  sequenceTokens(): string[] {
+    const tokens: string[] = [];
+    if (this.nCap !== undefined) tokens.push(this.nCap);
+    for (const residue of this.nToCResidues()) tokens.push(Peptide.residueLabel(residue));
+    if (this.cCap !== undefined) tokens.push(this.cCap);
+    return tokens;
+  }
+
+  /// Canonical label of one residue: prefix modifiers render as
+  /// `mod-code` (`D-Ala`) and suffix modifiers as `code-mod`
+  /// (`Ala-NH2`).
+  static residueLabel(residue: PeptideResidue): string {
+    const mod = residue.modification;
+    if (mod === undefined || mod === "") return residue.code;
+    return Peptide.SUFFIX_MODIFIERS.includes(mod) ? `${residue.code}-${mod}` : `${mod}-${residue.code}`;
+  }
+}
+
+/// One base of a NucleicAcid sequence: a one-letter code (A, C, G, T
+/// or U) plus an optional modified-nucleoside modifier (`m6A`, `5mC`).
+export class NucleicBase {
+  constructor(
+    readonly code: string,
+    public modification?: string,
+  ) {}
+}
+
+export type NucleicKind = "DNA" | "RNA";
+export type NucleicDirection = "5->3" | "3->5";
+
+/// A nucleic-acid sequence (asciichem-ruby#353): DNA (A C G T) or RNA
+/// (A C G U), in 5->3 or 3->5 direction, with optional terminal caps
+/// and per-base modifications.
+///
+/// Syntax:
+///   nucleic[DNA](direction=5->3){A-G-C-T}
+///   nucleic[RNA](direction=5->3,N=OH,C=OH){A-U-G-C}
+///   nucleic[siRNA](direction=5->3){A-U-G-C(m6A)-A}
+///
+/// `bases` stays in authored order; `direction` says which way the
+/// written sequence reads (`3->5` reverses the chemical 5'→3' order
+/// the renderers typeset).
+export class NucleicAcid extends Node {
+  readonly type = "nucleic-acid";
+  static readonly KINDS: readonly NucleicKind[] = ["DNA", "RNA"];
+  static readonly DIRECTIONS: readonly NucleicDirection[] = ["5->3", "3->5"];
+  static readonly DEFAULT_DIRECTION: NucleicDirection = "5->3";
+  static readonly BASES: Record<NucleicKind, readonly string[]> = {
+    DNA: ["A", "C", "G", "T"],
+    RNA: ["A", "C", "G", "U"],
+  };
+  /// The base that belongs to the other alphabet — the mixed-alphabet
+  /// rejection names it (`T` in RNA, `U` in DNA).
+  static readonly OTHER_BASE: Record<NucleicKind, string> = { DNA: "U", RNA: "T" };
+
+  constructor(
+    readonly name?: string,
+    readonly kind: NucleicKind = "DNA",
+    readonly direction: NucleicDirection = NucleicAcid.DEFAULT_DIRECTION,
+    readonly nCap?: string,
+    readonly cCap?: string,
+    readonly bases: NucleicBase[] = [],
+  ) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitNucleicAcid(this);
+  }
+  children(): Node[] {
+    return [];
+  }
+  diagnosticLabel(): string {
+    return `NucleicAcid(${this.name ?? "unnamed"})`;
+  }
+
+  /// Bases in chemical 5'→3' order: the authored list reads in the
+  /// declared direction, so `3->5` reverses it.
+  fiveToThreeBases(): NucleicBase[] {
+    return this.direction === "3->5" ? [...this.bases].reverse() : this.bases;
+  }
+
+  /// Sequence typography tokens in 5'→3' order: the 5'-terminal cap,
+  /// the base labels, and the 3'-terminal cap.
+  sequenceTokens(): string[] {
+    const tokens: string[] = [];
+    if (this.nCap !== undefined) tokens.push(this.nCap);
+    for (const base of this.fiveToThreeBases()) tokens.push(NucleicAcid.baseLabel(base));
+    if (this.cCap !== undefined) tokens.push(this.cCap);
+    return tokens;
+  }
+
+  /// Canonical label of one base: `A` or `C(m6A)`.
+  static baseLabel(base: NucleicBase): string {
+    const mod = base.modification;
+    return mod === undefined || mod === "" ? base.code : `${base.code}(${mod})`;
+  }
+
+  static basesFor(kind: string): readonly string[] | undefined {
+    return (NucleicAcid.BASES as Record<string, readonly string[] | undefined>)[kind];
+  }
+
+  static baseAllowed(kind: string, code: string): boolean {
+    const allowed = NucleicAcid.basesFor(kind);
+    return allowed !== undefined && allowed.includes(code);
+  }
+
+  /// Infers the alphabet kind from the node name, then the bases: a
+  /// name containing `RNA` is RNA, one containing `DNA` is DNA;
+  /// otherwise `T` alone means DNA, `U` alone means RNA, and an
+  /// ambiguous sequence defaults to DNA.
+  static inferKind(name: string | undefined, codes: readonly string[]): NucleicKind {
+    const upcaseName = (name ?? "").toUpperCase();
+    if (upcaseName.includes("RNA")) return "RNA";
+    if (upcaseName.includes("DNA")) return "DNA";
+
+    const hasT = codes.includes("T");
+    const hasU = codes.includes("U");
+    if (hasT && !hasU) return "DNA";
+    if (hasU && !hasT) return "RNA";
+    return "DNA";
   }
 }

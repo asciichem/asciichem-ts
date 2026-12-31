@@ -16,6 +16,7 @@ import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
 import { parseMhchem, translateMhchem } from "./mhchem.js";
+import { parseHelm, writeHelm } from "./helm.js";
 import { formulaToCml, parseCmlToFormula, initCml, CmlError, CML_NAMESPACE, ACI_NAMESPACE } from "./cml.js";
 import { registerRenderer } from "./model.js";
 import { Formula, Molecule } from "./model.js";
@@ -76,6 +77,7 @@ export { parseXyz, writeXyz };
 export { parseCif, writeCif };
 export { parseJcamp };
 export { parseMhchem, translateMhchem };
+export { parseHelm, writeHelm };
 export { renderSpectrumPlot } from "./formatter/spectrum-plot.js";
 export {
   formulaToCml,
@@ -113,6 +115,8 @@ export {
   EngineMissingError as InchiEngineMissingError,
   identityFor as inchiIdentityFor,
   setInchiEngine,
+  notInchiAbleKind,
+  rejectNotInchiAble,
   type InchiEngine,
   type InchiIdentity,
 } from "./inchi.js";

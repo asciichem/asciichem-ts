@@ -33,13 +33,13 @@ import { ParseError } from "../errors.js";
 // Version the vendored artifact was built from; load fails loudly on
 // drift so the engine never runs a stale grammar (mirrors
 // PargEngine::PARG_GRAMMAR_VERSION in asciichem-ruby).
-const PARG_GRAMMAR_VERSION = "0.13.0";
+const PARG_GRAMMAR_VERSION = "0.14.0";
 
 // SHA-256 of the vendored artifact bytes — pins the vendored revision
 // byte-exactly (parsanol's own checksum verifies the artifact's
 // grammar-source integrity; this pins the vendored copy).
 const ARTIFACT_SHA256 =
-  "5ba6fa3923aa17c57c4f343253c05f35c2de23a49d7cbe91db5ae0e2ce7df20a";
+  "2b09cd72c876794db76bb6587e97a4c1e7b78acfd25c0f4216dbd18032d18ed9";
 
 const ENTRY = "formula";
 
@@ -237,6 +237,9 @@ function adaptFormulaNode(node: unknown): unknown {
   if (n["calc_node"] !== undefined) return adaptCalc(unwrapKeyStrict(n, "calc_node", "formula node"));
   if (n["zmatrix_node"] !== undefined) return adaptZMatrix(unwrapKeyStrict(n, "zmatrix_node", "formula node"));
   if (n["mechanism_node"] !== undefined) return adaptMechanism(unwrapKeyStrict(n, "mechanism_node", "formula node"));
+  if (n["polymer_node"] !== undefined) return adaptPolymer(unwrapKeyStrict(n, "polymer_node", "formula node"));
+  if (n["peptide_node"] !== undefined) return adaptPeptide(unwrapKeyStrict(n, "peptide_node", "formula node"));
+  if (n["nucleic_node"] !== undefined) return adaptNucleic(unwrapKeyStrict(n, "nucleic_node", "formula node"));
   throw new ParseError(`unexpected PARG formula node: ${JSON.stringify(Object.keys(n))}`);
 }
 
@@ -530,6 +533,33 @@ function adaptZMatrix(node: ShapeNode): unknown {
 
 function adaptMechanism(node: ShapeNode): unknown {
   return { kind: "mechanism", body: slice(node["mechanism_body"]) };
+}
+
+function adaptPolymer(node: ShapeNode): unknown {
+  return {
+    kind: "polymer",
+    name: slice(node["polymer_name"]),
+    params: slice(node["polymer_params"]),
+    body: slice(node["polymer_body"]),
+  };
+}
+
+function adaptPeptide(node: ShapeNode): unknown {
+  return {
+    kind: "peptide",
+    name: slice(node["peptide_name"]),
+    params: slice(node["peptide_params"]),
+    body: slice(node["peptide_body"]),
+  };
+}
+
+function adaptNucleic(node: ShapeNode): unknown {
+  return {
+    kind: "nucleic",
+    name: slice(node["nucleic_name"]),
+    params: slice(node["nucleic_params"]),
+    body: slice(node["nucleic_body"]),
+  };
 }
 
 // -- entry point -----------------------------------------------------------

@@ -24,6 +24,10 @@ import {
   Mechanism,
   Molecule,
   Node,
+  NucleicAcid,
+  Peptide,
+  Polymer,
+  PolymerBlock,
   Reaction,
   ReactionCascade,
   Spectrum,
@@ -253,6 +257,40 @@ export class LatexFormatter implements Visitor<string> {
     return parts.join("");
   }
 
+  // -- Polymers and biologics (asciichem-ruby#353) ----------------------
+  //
+  // Polymer repeat units render as `[ … ]_{n}` with the adduct
+  // `\cdot` connective between blocks; peptides and nucleic acids
+  // render as a sequence row in chemical order with terminal caps.
+
+  visitPolymer(polymer: Polymer): string {
+    const parts = ["\\text{polymer}"];
+    if (polymer.name !== undefined) parts.push(`[${wrapLatex(polymer.name)}]`);
+    const fallback = polymer.params?.["n"];
+    const units = polymer.blocks.map((block) => {
+      const body = block.nodes.map((node) => this.render(node)).join("");
+      const subscript = block.count !== undefined ? block.count : fallback;
+      const sub = subscript !== undefined ? `_{${subscript}}` : "";
+      return `[${body}]${sub}`;
+    });
+    parts.push(units.join("\\cdot "));
+    return parts.join("");
+  }
+
+  visitPolymerBlock(block: PolymerBlock): string {
+    const body = block.nodes.map((node) => this.render(node)).join("");
+    const sub = block.count !== undefined ? `_{${block.count}}` : "";
+    return `[${body}]${sub}`;
+  }
+
+  visitPeptide(peptide: Peptide): string {
+    return sequenceConstruct("peptide", peptide.name, peptide.sequenceTokens());
+  }
+
+  visitNucleicAcid(node: NucleicAcid): string {
+    return sequenceConstruct("nucleic", node.name, node.sequenceTokens());
+  }
+
   render(node: Node): string {
     return node.accept(this);
   }
@@ -321,6 +359,13 @@ function conditionsBracket(value: string | undefined): string {
 // so tabular cells render cleanly in both pdflatex and xelatex.
 function wrapLatex(content: string): string {
   return /^[a-zA-Z0-9+\-\/.*]+$/.test(content) ? content : `\\text{${content}}`;
+}
+
+function sequenceConstruct(keyword: string, name: string | undefined, tokens: string[]): string {
+  const parts = [`\\text{${keyword}}`];
+  if (name !== undefined) parts.push(`[${wrapLatex(name)}]`);
+  parts.push(tokens.map((token) => wrapLatex(token)).join("-"));
+  return parts.join("");
 }
 
 // A tabular environment from rows of cells. Column count is the max row

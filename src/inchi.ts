@@ -4,7 +4,7 @@
 // implementation (a WASM build of the IUPAC library in this
 // environment). Engines are opt-in — without one, derivation raises
 // EngineMissingError with guidance; no silent fallback.
-import { Molecule } from "./model.js";
+import { Molecule, Node, NucleicAcid, Peptide, Polymer } from "./model.js";
 import { AsciiChemError } from "./errors.js";
 
 export interface InchiIdentity {
@@ -44,10 +44,33 @@ export function inchiEngine(): InchiEngine | undefined {
   return engine;
 }
 
-export function identityFor(molecule: Molecule, selected?: InchiEngine): InchiIdentity {
+// Node kinds with no InChI form (asciichem-ruby#353): a polymer
+// (unspecified degree of polymerization, block copolymers) has no
+// InChI layer; peptides and nucleic acids derive identity from the
+// sequence digest, not a forged InChI. Rejection is by explicit
+// error, never a silent nil or a fabricated string.
+
+// The documented kind name when the node has no InChI form
+// ("polymer", "peptide", "nucleic-acid"), else undefined.
+export function notInchiAbleKind(node: Node): string | undefined {
+  if (node instanceof Polymer) return "polymer";
+  if (node instanceof Peptide) return "peptide";
+  if (node instanceof NucleicAcid) return "nucleic-acid";
+  return undefined;
+}
+
+// Raises the `not InChI-able: <kind>` error for nodes that have no
+// InChI form; a no-op for InChI-able nodes.
+export function rejectNotInchiAble(node: Node): void {
+  const kind = notInchiAbleKind(node);
+  if (kind !== undefined) throw new AsciiChemError(`not InChI-able: ${kind}`);
+}
+
+export function identityFor(molecule: Molecule | Node, selected?: InchiEngine): InchiIdentity {
+  rejectNotInchiAble(molecule);
   const chosen = selected ?? engine;
   if (!chosen) throw new EngineMissingError();
-  return chosen.identity(molecule);
+  return chosen.identity(molecule as Molecule);
 }
 
 export function molfileIdentityFor(molfile: string, selected?: InchiEngine): InchiIdentity {

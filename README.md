@@ -97,11 +97,13 @@ set the Ruby and Rust runtimes expose) and bidirectional CML through
 the leptris engine:
 
 ```sh
-asciichem convert -i "H_2O" -t html    # mathml|text|html|latex|svg|structural-svg|model-json|cml|smiles|reaction-smiles|molfile|sdf|xyz
+asciichem convert -i "H_2O" -t html    # mathml|text|html|latex|svg|structural-svg|model-json|cml|smiles|reaction-smiles|molfile|sdf|xyz|helm
 asciichem convert -i "CCO>O>C=O" --from smiles -t reaction-smiles
 asciichem convert -i "CC(=O)O" --from smarts -t smiles
 asciichem convert -f records.sdf --from sdf -t smiles
 asciichem convert -f water.xyz --from xyz -t xyz
+asciichem convert -i "PEPTIDE1{His.Ser.Gln}$$$$V2.0" --from helm -t text
+asciichem convert -i "peptide(direction=N->C){His-Ser}" -t helm
 asciichem roundtrip -i "H_2O"          # exit non-zero on a mismatch
 asciichem lint -i "H_2 + O_2 -> H_2O"  # -f json for the payload
 asciichem validate -i 'H_2O @cas("50-7-8")'
@@ -473,6 +475,84 @@ runLinter(formula);   // [] (clean reaction centre)
   no bond), and `unmapped-flow` (a mapped atom absent from its
   expected side is an error; a plain-text endpoint with no map is a
   warning).
+
+## Polymers and biologics: repeat units, peptides, nucleic acids, and HELM
+
+Grammar v0.14.0 (asciichem-grammar#24,
+[asciichem-ruby#353](https://github.com/asciichem/asciichem-ruby/issues/353))
+adds polymer, peptide, and nucleic-acid nodes (asciichem-model#34):
+
+```ts
+import { parse, parseHelm, writeHelm } from "asciichem";
+
+const poly = parse("polymer[PE](n=1000,head=H,tail=H){CH_2-CH_2}");
+poly.nodes[0];                 // Polymer
+poly.toText();                 // round-trips the canonical form
+
+parse("peptide[d-Ala-d-Ala](direction=N->C,N=H,C=OH){D-Ala-D-Ala}");
+parse("nucleic[siRNA](direction=5->3){A-U-G-C(m6A)-A}");
+
+// HELM is an ingest/egress edge (--from helm, -t helm)
+parseHelm("PEPTIDE1{His.Ser.Gln}$$$$V2.0").toText();
+// "peptide(direction=N->C){His-Ser-Gln}"
+writeHelm(parse("nucleic[DNA](direction=5->3){A-G-C-T}"));
+// "DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0"
+```
+
+- **Polymer** (`Polymer`) — `polymer[Name](params){repeat-unit}`.
+  Parameters are `key=value` pairs over `n` (degree of
+  polymerization: positive integer or `unknown`), `head` / `tail`
+  end groups, `dispersity`, `tacticity`, `type`, and `ratio`; an
+  unknown key is a `ParseError`. Block copolymers list
+  `block[Name](n=Count){repeat-unit}` blocks joined by the adduct
+  ` . ` connective at brace depth 0. The repeat-unit fragment is an
+  ordinary AsciiChem molecule. `Polymer.children()` is empty: element
+  and valence checks skip repeat-unit boundaries.
+- **Peptide** (`Peptide`) — `peptide[Name](direction=N->C,N=<cap>,C=<cap>){residues}`
+  with `direction` `N->C` (default) or `C->N`. Residues are the 20
+  standard three-letter IUPAC codes plus `Sec` and `Pyl`, separated
+  by `-`; modifications are prefix (`D-`, `L-`, `Ac-`, `Boc-`,
+  `Fmoc-`) or suffix (`-NH2`, `-OH`) and ride `modification`. The
+  model keeps the authored residue order; renderers typeset N→C
+  order (a `C->N` spelling reverses it) with terminal caps.
+- **Nucleic acid** (`NucleicAcid`) —
+  `nucleic[Name](direction=5->3,N=<cap>,C=<cap>){bases}` with
+  `direction` `5->3` (default) or `3->5`. DNA accepts `A C G T`,
+  RNA accepts `A C G U`; `T` in RNA or `U` in DNA is a mixed-alphabet
+  `ParseError`. `kind` is inferred from the name (`siRNA`, `DNA`)
+  else from the bases (`T` → DNA, `U` → RNA, default DNA). Base
+  modifications are parenthesised (`C(m6A)`).
+- **Canonical text** — each node round-trips through `toText()`:
+  polymer params emit in canonical order `n, head, tail, dispersity,
+  tacticity, type, ratio` (only authored keys, no synthesized
+  defaults); the `direction` parameter is always emitted for peptides
+  and nucleic acids.
+- **Wire and renderers** — the v1 wire forms (`polymer`, `peptide`,
+  `nucleic-acid`) round-trip losslessly through `toModelJSON()` /
+  `fromModelJSON()`; MathML/HTML/LaTeX render repeat-unit bracket
+  notation `[ … ]_n` and sequence typography, SVG renders linear
+  repeat-unit / sequence rows (the 2D structural SVG falls back to
+  it), and JATS follows. CML carries all three through the `aci:`
+  top-level text channel (`aci:polymer`, `aci:peptide`,
+  `aci:nucleic-acid`): CML has a native `<polymer>` element, but the
+  native mapping waits on a canonical polymer wire.
+- **Linter** — `polymer_count` requires an outer `n` that is a
+  positive integer or `unknown` and validates block `count`s (zero,
+  leading zeros and non-numeric values are errors); `biologic_sequence`
+  reports unknown residue codes and bases outside a node's alphabet
+  for directly constructed models.
+- **Identity posture** — `identity` / InChI derivation rejects these
+  nodes by name (`not InChI-able: polymer|peptide|nucleic-acid`).
+  InChI has no layer for an unspecified degree of polymerization or
+  block copolymers; peptide/nucleic sequence digests are deferred
+  rather than forged.
+- **HELM edge** — `parseHelm` / `writeHelm` (CLI `--from helm`,
+  `-t helm`) support a strict minimal subset: one `PEPTIDE1{...}`
+  (three-letter or one-letter natural residues, `[dX]` D-residues),
+  `DNA1{d(A)P...}`, or `RNA1{R(A)P...}` section followed by
+  `$$$$V2.0`. Reversed direction, terminal caps, modifications,
+  other chemistries and malformed HELM raise positioned errors
+  (`ParseError` on ingest, `FormatError` on egress).
 
 ## Conformance claim
 

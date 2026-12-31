@@ -24,6 +24,7 @@ import { writeMolfile } from "./molfile.js";
 import { AsciiChemError } from "./errors.js";
 import {
   setInchiEngine,
+  rejectNotInchiAble,
   type InchiEngine,
   type InchiIdentity,
   type MolfileIdentityEngine,
@@ -78,6 +79,7 @@ class WasmEngine implements InchiEngine, MolfileIdentityEngine {
   constructor(private readonly chemomer: ChemomerWasm) {}
 
   identity(molecule: Molecule): InchiIdentity {
+    rejectNotInchiAble(molecule);
     // A molecular formula is not a structure: the molfile writer
     // rejects unbonded multi-atom molecules, and that rejection is the
     // identity error the linter cross-check reports (never a raise).
