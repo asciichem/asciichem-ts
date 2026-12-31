@@ -674,10 +674,19 @@ function splitMechanismStep(
             '(expected "SOURCE > TARGET")',
         );
       }
-      flows.push(new MechanismFlow(source, target));
+      const [sourceText, sourceMap] = parseFlowEndpoint(source);
+      const [targetText, targetMap] = parseFlowEndpoint(target);
+      flows.push(new MechanismFlow(sourceText, targetText, sourceMap, targetMap));
     }
   }
   return { reaction, flows };
+}
+
+// `:N` is an atom-map reference (digit string); any other endpoint
+// stays verbatim text with no map.
+function parseFlowEndpoint(text: string): [string, string | undefined] {
+  const match = /^:(\d+)$/.exec(text);
+  return match ? [`:${match[1]}`, match[1]] : [text, undefined];
 }
 
 function validateColonLines(body: string, what: string): void {

@@ -11,7 +11,7 @@ import { checkNames } from "../../src/linter.js";
 const lint = (input: string): Diagnostic[] => runLinter(parseText(input));
 
 describe("linter", () => {
-  it("registers the eleven built-in checks", () => {
+  it("registers the twelve built-in checks", () => {
     expect([...checkNames()].sort()).toEqual(
       [
         "balance",
@@ -23,6 +23,7 @@ describe("linter", () => {
         "identifier_format",
         "identity_cross_check",
         "isotope_sanity",
+        "mechanism_flow",
         "unclosed_ring",
         "valence",
       ].sort(),

@@ -787,9 +787,16 @@ export class ZMatrix extends Node {
 }
 
 export class MechanismFlow {
+  // `source` / `target` always carry the canonical endpoint text
+  // (`:N` or the verbatim string); `sourceMap` / `targetMap` carry the
+  // atom-map digits when the endpoint is a map reference `:N` (the
+  // atom map annotation's number, #351), binding the electron flow to
+  // the mapped atom for reaction-centre validation.
   constructor(
     readonly source: string,
     readonly target: string,
+    readonly sourceMap?: string,
+    readonly targetMap?: string,
   ) {}
 }
 

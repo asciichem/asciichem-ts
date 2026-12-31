@@ -405,6 +405,36 @@ The CLI accepts the same grammars: `--from smiles` auto-detects reaction
 SMILES (`>`), and `--from reaction-smiles|smarts|sdf|xyz` selects them
 explicitly; `-t reaction-smiles|sdf|xyz` emits them.
 
+## Atom-mapped mechanism flows
+
+Mechanism electron-flow markers bind to reaction atoms through the
+`@map(n)` atom maps
+([asciichem-ruby#351](https://github.com/asciichem/asciichem-ruby/issues/351)):
+
+```ts
+const src =
+  "mechanism{\n  s1: C@map(1)-Br@map(2) + O@map(3) -> C@map(1)-O@map(3) + Br@map(2) | flow: :2 > :3\n}";
+const formula = parse(src);
+const flow = (formula.nodes[0] as Mechanism).steps[0].flows[0];
+flow.sourceMap;       // "2"
+flow.targetMap;       // "3"
+formula.toText();     // round-trips the :N endpoints
+runLinter(formula);   // [] (clean reaction centre)
+```
+
+- **Mapped flow endpoints** — any flow endpoint may be `:N` (an atom
+  map id) instead of plain text; mixed flows such as `C-Br > :1` are
+  allowed. The wire form carries `sourceAtomMap` / `targetAtomMap`
+  beside the canonical `source` / `target` endpoint text, and CML
+  round-trips through the mechanism text carrier.
+- **Reaction-centre validation** (`mechanism_flow`) parses each
+  step's reaction and compares the mapped atoms' bond-order sums
+  across the reactants and products: `flow-source-not-broken` (source
+  atom keeps its bonds), `flow-target-not-formed` (target atom gains
+  no bond), and `unmapped-flow` (a mapped atom absent from its
+  expected side is an error; a plain-text endpoint with no map is a
+  warning).
+
 ## Conformance claim
 
 Verified in CI against the [asciichem-tests](https://github.com/asciichem/asciichem-tests)
@@ -423,7 +453,7 @@ schemas:
 | identifiers | 100% — the offline validator agrees with every `valid` marker |
 | L4 (linter) | 100% — diagnostics match every expectation; the `inchi-posture` CI job installs the chemomer wasm engine and runs the engine-`inchi` cases, while the default job runs the no-engine posture (a posture, not a failure) |
 | CML | 100% — three-way round-trip (`parse → toCml → parse → toText === input`) for every `cml-roundtrip` fixture, through the leptris engine; the `aci:` channels carry crystal/spectrum/calculation/zmatrix/mechanism and reaction conditions |
-| mechanism flows | 100% — every `mechanisms.json` fixture's per-step electron-flow markers, keyed by step label |
+| mechanism flows | 100% — every `mechanisms.json` fixture's per-step electron-flow markers (endpoint text plus atom-map fields), keyed by step label |
 | resolver | 100% — every replay case: exact request URL + adapter-declared headers, the substance wire record with pinned provenance, cache markers (TTL, `sha256(source:convention:value)`, serves-offline), per-source failure isolation |
 | citation | 100% — every golden bibitem byte-equal, built and serialized through the leptris engine |
 | CLI | 100% — the corpus's offline command set (`convert`/`roundtrip`/`lint`/`validate`/`parse-cml`/`version`/`tree`) dispatched in-process: exit codes, stdout bytes, JSON payloads, and the `{version}` placeholder |

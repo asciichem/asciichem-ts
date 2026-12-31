@@ -306,7 +306,12 @@ class ToWireVisitor implements Visitor<WireNode> {
           reaction: wireReactionFromString(s.reaction),
         };
         if (s.flows.length > 0) {
-          step.flows = s.flows.map((f) => ({ source: f.source, target: f.target }));
+          step.flows = s.flows.map((f) => ({
+            source: f.source,
+            target: f.target,
+            ...(f.sourceMap !== undefined ? { sourceAtomMap: f.sourceMap } : {}),
+            ...(f.targetMap !== undefined ? { targetAtomMap: f.targetMap } : {}),
+          }));
         }
         return step;
       });
