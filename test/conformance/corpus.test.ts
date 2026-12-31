@@ -680,16 +680,26 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   // OMML goldens (#350): byte-exact embedded-math output through the
   // Plurimath OMML writer. referenceRender rows embed the reference's
   // math-engine output, so the math-less posture skips them by
-  // contract (the same two-posture shape as the MathML goldens).
-  describe("OMML golden", () => {
-    const mathPosture: "none" | "plurimath" = plurimathAvailable() ? "plurimath" : "none";
+  // contract (the same two-posture shape as the MathML goldens). The
+  // filtered lists double as the suite-skip condition (a corpus
+  // without the fixtures, or the math-less posture with only
+  // referenceRender rows, must not register an empty suite).
+  const mathPosture: "none" | "plurimath" = plurimathAvailable() ? "plurimath" : "none";
+  const referenceRenderLive = mathPosture === "plurimath";
+  const ommlCases = fixtures.filter(
+    (f) => typeof f.omml === "string" && (!f.referenceRender || referenceRenderLive),
+  );
+  const jatsCases = fixtures.filter(
+    (f) =>
+      (typeof f.jats === "string" || Array.isArray(f.jatsIncludes) || Array.isArray(f.jatsOmits)) &&
+      (!f.referenceRender || referenceRenderLive),
+  );
+
+  describe.skipIf(ommlCases.length === 0)("OMML golden", () => {
     beforeAll(async () => {
       if (mathPosture === "plurimath") await registerPlurimathMath();
     });
-    const referenceRenderLive = mathPosture === "plurimath";
-    for (const fixture of fixtures.filter(
-      (f) => typeof f.omml === "string" && (!f.referenceRender || referenceRenderLive),
-    )) {
+    for (const fixture of ommlCases) {
       it(fixture.id, () => {
         expect(parseText(fixture.input as string).toOmml(), fixture.id).toBe(fixture.omml);
       });
@@ -700,19 +710,12 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   // (`jats`, referenceRender-gated like the MathML goldens), and
   // structural substring expectations where the embedded SVG payload
   // is implementation-specific (`jatsIncludes` / `jatsOmits`).
-  describe("JATS golden", () => {
-    const mathPosture: "none" | "plurimath" = plurimathAvailable() ? "plurimath" : "none";
+  describe.skipIf(jatsCases.length === 0)("JATS golden", () => {
     beforeAll(async () => {
       await initJats();
       if (mathPosture === "plurimath") await registerPlurimathMath();
     });
-    const referenceRenderLive = mathPosture === "plurimath";
-    for (const fixture of fixtures.filter(
-      (f) =>
-        (typeof f.jats === "string" && (!f.referenceRender || referenceRenderLive)) ||
-        Array.isArray(f.jatsIncludes) ||
-        Array.isArray(f.jatsOmits),
-    )) {
+    for (const fixture of jatsCases) {
       it(fixture.id, () => {
         const xml = parseText(fixture.input as string).toJats();
         if (typeof fixture.jats === "string") expect(xml, fixture.id).toBe(fixture.jats);
