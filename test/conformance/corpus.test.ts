@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { parseText } from "../../src/parser.js";
 import { ParseError } from "../../src/errors.js";
-import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif, parseJcamp } from "../../src/index.js";
+import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif, parseJcamp, parseMhchem } from "../../src/index.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
 import { buildGraph } from "../../src/structure.js";
 import { validIdentifier } from "../../src/identifiers.js";
@@ -188,6 +188,7 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   const cifCases = fixtures.filter((f) => typeof f.cif === "string" && typeof f.parses === "boolean");
   const jcampCases = fixtures.filter((f) => typeof f.jcamp === "string" && typeof f.parses === "boolean");
   const spectrumSvgCases = fixtures.filter((f) => typeof f.spectrumSvg === "string");
+  const mhchemCases = fixtures.filter((f) => typeof f.mhchem === "string" && typeof f.parses === "boolean");
   const rinchiCases = fixtures.filter((f) => typeof f.rinchi === "string");
 
   it("has fixtures to run", () => {
@@ -212,6 +213,7 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       cifCases,
       jcampCases,
       spectrumSvgCases,
+      mhchemCases,
       rinchiCases,
     ];
     const total = families.reduce((sum, list) => sum + list.length, 0);
@@ -474,6 +476,37 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       for (const fixture of spectrumSvgCases) {
         it(fixture.id, () => {
           expect(parseText(fixture.input as string).toSvg(), fixture.id).toBe(fixture.spectrumSvg);
+        });
+      }
+    });
+  }
+
+  if (mhchemCases.length > 0) {
+    describe("mhchem ingestion", () => {
+      for (const fixture of mhchemCases) {
+        it(fixture.id, () => {
+          const source = fixture.mhchem as string;
+          if (fixture.parses) {
+            const parsed = parseMhchem(source);
+            expect(parsed.toText(), fixture.id).toBe(fixture.text);
+            if (fixture.roundTrip) {
+              const latex = parsed.toLatex();
+              const reimported = parseMhchem(latex);
+              expect(reimported.toText(), fixture.id).toBe(parsed.toText());
+            }
+          } else {
+            let message = "";
+            try {
+              parseMhchem(source);
+            } catch (error) {
+              expect(error, fixture.id).toBeInstanceOf(ParseError);
+              message = (error as Error).message;
+            }
+            expect(message, fixture.id).not.toBe("");
+            for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
+              expect(message, fixture.id).toContain(fragment);
+            }
+          }
         });
       }
     });
