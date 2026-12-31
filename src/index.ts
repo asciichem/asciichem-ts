@@ -68,6 +68,22 @@ export {
   ACI_NAMESPACE,
 };
 export * as Perception from "./perception.js";
+export {
+  QuantitiesError,
+  balance,
+  mass,
+  oxidation,
+  formatMass,
+  formatOxidation,
+  speciesComposition,
+  formulaComposition,
+  type CompositionResult,
+  type CompositionRow,
+  type MassResult,
+  type OxidationAtom,
+  type OxidationElement,
+  type OxidationResult,
+} from "./quantities.js";
 export { parseText };
 export {
   mechanismGraph,
