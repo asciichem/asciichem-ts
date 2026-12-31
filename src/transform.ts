@@ -11,11 +11,14 @@ import {
   BracketKind,
   Calculation,
   CalculationProperty,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Identifier,
   Mechanism,
   MechanismFlow,
@@ -31,6 +34,7 @@ import {
   Reaction,
   ReactionCascade,
   ReactionConditions,
+  ReactionTerm,
   Spectrum,
   SpectrumPeak,
   StateKind,
@@ -98,16 +102,27 @@ interface StructureRefCapture {
   refType: string;
   refValue: string;
 }
+interface ElectronCapture {
+  kind: "electron";
+  coefficient?: string;
+  charge?: string;
+}
+type TermCapture = MoleculeCapture | ElectronCapture;
+interface CellCapture {
+  kind: "cell";
+  left: MoleculeCapture[];
+  right: MoleculeCapture[];
+}
 interface ReactionCapture {
   kind: "reaction";
-  reactants: MoleculeCapture[];
+  reactants: TermCapture[];
   arrow: { kind: string; above?: string; below?: string };
-  products: MoleculeCapture[];
+  products: TermCapture[];
 }
 interface CascadeCapture {
   kind: "cascade";
   first: ReactionCapture;
-  tail: { arrow: { kind: string; above?: string | null; below?: string | null }; products: MoleculeCapture[] }[];
+  tail: { arrow: { kind: string; above?: string | null; below?: string | null }; products: TermCapture[] }[];
 }
 export interface FormulaCapture {
   kind: "formula";
@@ -147,6 +162,10 @@ function buildNode(capture: unknown): Node {
       return buildMolecule(c as never as MoleculeCapture);
     case "adduct":
       return buildAdduct(c as never as AdductCapture);
+    case "electron":
+      return buildElectron(c as never as ElectronCapture);
+    case "cell":
+      return buildCell(c as never as CellCapture);
     case "annotated":
       return buildAnnotated(c as never as AnnotatedCapture);
     case "structure-ref":
@@ -294,6 +313,28 @@ function buildAdduct(c: AdductCapture): Adduct {
   ]);
 }
 
+// The free electron (grammar v0.12.0): `e^-` / `e^+`, optionally
+// coefficiented (`2e^-`).
+function buildElectron(c: ElectronCapture): Electron {
+  return new Electron(
+    nilToUndefined(c.coefficient),
+    c.charge === "+" ? "+" : "-",
+  );
+}
+
+// A reaction term: a molecule or a free electron.
+function buildTerm(c: TermCapture): ReactionTerm {
+  return c.kind === "electron" ? buildElectron(c) : buildMolecule(c);
+}
+
+// The electrochemical cell: two half-cells of `|`-separated species.
+function buildCell(c: CellCapture): Cell {
+  return new Cell(
+    new HalfCell(c.left.map((m) => buildMolecule(m))),
+    new HalfCell(c.right.map((m) => buildMolecule(m))),
+  );
+}
+
 function buildMolecule(c: MoleculeCapture): Molecule {
   return new Molecule(
     c.units.map((unit) => buildNode(unit) as Node),
@@ -384,16 +425,16 @@ const ARROW_BY_TOKEN: Record<string, ArrowKind> = {
 };
 
 function buildReaction(
-  reactants: MoleculeCapture[],
+  reactants: TermCapture[],
   arrow: { kind: string; above?: string | null; below?: string | null },
-  products: MoleculeCapture[],
+  products: TermCapture[],
 ): Reaction {
   const above = nilToUndefined(arrow.above);
   const below = nilToUndefined(arrow.below);
   const conditions = above || below ? new ReactionConditions(above, below) : undefined;
   return new Reaction(
-    reactants.map((m) => buildMolecule(m)),
-    products.map((m) => buildMolecule(m)),
+    reactants.map((m) => buildTerm(m)),
+    products.map((m) => buildTerm(m)),
     ARROW_BY_TOKEN[arrow.kind] ?? "forward",
     conditions,
   );
@@ -406,7 +447,7 @@ function buildCascade(c: CascadeCapture): ReactionCascade {
     steps.push(
       new Reaction(
         previousProducts,
-        leg.products.map((m) => buildMolecule(m)),
+        leg.products.map((m) => buildTerm(m)),
         ARROW_BY_TOKEN[leg.arrow.kind] ?? "forward",
         nilToUndefined(leg.arrow.above) || nilToUndefined(leg.arrow.below)
           ? new ReactionConditions(

@@ -1,5 +1,5 @@
 // Canonical wire types for the asciichem-model v1 JSON form.
-// Vendored from asciichem-model schemas/v1/types (tag v0.9.0) —
+// Vendored from asciichem-model schemas/v1/types (tag main) —
 // regenerate with scripts/update-model-types.sh, never edit by hand.
 export interface Adduct {
   readonly type: "adduct";
@@ -41,6 +41,12 @@ export interface Calculation {
   }[];
 }
 
+export interface Cell {
+  readonly type: "cell";
+  readonly left: Molecule[];
+  readonly right: Molecule[];
+}
+
 export interface Crystal {
   readonly type: "crystal";
   readonly name?: string;
@@ -67,6 +73,12 @@ export interface ElectronConfiguration {
   };
 }
 
+export interface Electron {
+  readonly type: "electron";
+  readonly coefficient?: string;
+  readonly charge: "-" | "+";
+}
+
 export interface EmbeddedMath {
   readonly type: "embedded-math";
   readonly source: string;
@@ -74,7 +86,7 @@ export interface EmbeddedMath {
 
 export interface Formula {
   readonly type: "formula";
-  readonly nodes: (Molecule | Reaction | ReactionCascade | Group | Atom | Bond | ElectronConfiguration | EmbeddedMath | Text | Name | Identifier | Mechanism | Spectrum | Adduct | Calculation)[];
+  readonly nodes: (Molecule | Reaction | ReactionCascade | Group | Atom | Bond | ElectronConfiguration | EmbeddedMath | Text | Name | Identifier | Mechanism | Spectrum | Crystal | ZMatrix | Adduct | Electron | Cell | Calculation)[];
 }
 
 export interface Group {
@@ -96,8 +108,10 @@ export type Node =
   | Atom
   | Bond
   | Calculation
+  | Cell
   | Crystal
   | ElectronConfiguration
+  | Electron
   | EmbeddedMath
   | Formula
   | Group
@@ -158,15 +172,9 @@ export interface ReactionCascade {
 
 export interface Reaction {
   readonly type: "reaction";
-  readonly reactants: Molecule[];
-  readonly products: Molecule[];
-  readonly arrow?:
-    | "forward"
-    | "reverse"
-    | "equilibrium"
-    | "resonance"
-    | "donation"
-    | "removal";
+  readonly reactants: (Electron | Molecule)[];
+  readonly products: (Electron | Molecule)[];
+  readonly arrow?: "forward" | "reverse" | "equilibrium" | "resonance" | "donation" | "removal";
   readonly conditions?: {
     above?: string;
     below?: string;
@@ -229,7 +237,9 @@ export type WireNode =
   | Atom
   | Bond
   | Calculation
+  | Cell
   | Crystal
+  | Electron
   | ElectronConfiguration
   | EmbeddedMath
   | Formula

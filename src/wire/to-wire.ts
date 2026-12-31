@@ -8,11 +8,14 @@ import {
   Atom,
   Bond,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Name,
@@ -31,7 +34,9 @@ import type {
   Atom as WireAtom,
   Bond as WireBond,
   Calculation as WireCalculation,
+  Cell as WireCell,
   Crystal as WireCrystal,
+  Electron as WireElectron,
   ElectronConfiguration as WireElectronConfiguration,
   EmbeddedMath as WireEmbeddedMath,
   Formula as WireFormula,
@@ -105,6 +110,26 @@ class ToWireVisitor implements Visitor<WireNode> {
     return wire as unknown as WireNode;
   }
 
+  visitElectron(node: Electron): WireNode {
+    const wire = { type: "electron" } as Writable<WireElectron>;
+    if (node.coefficient !== undefined) wire.coefficient = digitsOrNil(node.coefficient);
+    wire.charge = node.charge;
+    return wire;
+  }
+
+  visitHalfCell(_node: HalfCell): WireNode {
+    throw new ParseError("half-cell is not a wire node (cell carries its species arrays)");
+  }
+
+  visitCell(node: Cell): WireNode {
+    const wire: Writable<WireCell> = {
+      type: "cell",
+      left: node.left.species.map((m) => m.toModelJSON() as WireMolecule),
+      right: node.right.species.map((m) => m.toModelJSON() as WireMolecule),
+    };
+    return wire;
+  }
+
   visitMolecule(node: Molecule): WireNode {
     const wire: Writable<WireMolecule> = {
       type: "molecule",
@@ -138,8 +163,8 @@ class ToWireVisitor implements Visitor<WireNode> {
   visitReaction(node: Reaction): WireNode {
     const wire: Writable<WireReaction> = {
       type: "reaction",
-      reactants: node.reactants.map((m) => m.toModelJSON() as WireMolecule),
-      products: node.products.map((m) => m.toModelJSON() as WireMolecule),
+      reactants: node.reactants.map((m) => m.toModelJSON()) as unknown as WireReaction["reactants"],
+      products: node.products.map((m) => m.toModelJSON()) as unknown as WireReaction["products"],
     };
     if (node.arrow !== "forward") wire.arrow = node.arrow;
     if (node.conditions && (node.conditions.above || node.conditions.below)) {

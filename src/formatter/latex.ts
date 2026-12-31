@@ -13,11 +13,14 @@ import {
   Bond,
   BracketKind,
   Calculation,
+  Cell,
   Crystal,
+  Electron,
   ElectronConfiguration,
   EmbeddedMath,
   Formula,
   Group,
+  HalfCell,
   Mechanism,
   Molecule,
   Node,
@@ -54,6 +57,20 @@ export class LatexFormatter implements Visitor<string> {
 
   visitAdduct(adduct: Adduct): string {
     return adduct.components.map((c) => this.render(c)).join("\\cdot ");
+  }
+
+  // The free electron (grammar v0.12.0): mhchem's `e^-` inside \ce{}.
+  visitElectron(electron: Electron): string {
+    const prefix = isBlank(electron.coefficient) ? "" : electron.coefficient as string;
+    return `${prefix}e^${wrap(electron.charge)}`;
+  }
+
+  visitHalfCell(halfCell: HalfCell): string {
+    return halfCell.species.map((s) => this.render(s)).join(" | ");
+  }
+
+  visitCell(cell: Cell): string {
+    return `${this.render(cell.left)} || ${this.render(cell.right)}`;
   }
 
   visitMolecule(molecule: Molecule): string {

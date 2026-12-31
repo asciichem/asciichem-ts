@@ -91,6 +91,9 @@ export interface Visitor<T> {
   visitFormula(node: Formula): T;
   visitMolecule(node: Molecule): T;
   visitAdduct(node: Adduct): T;
+  visitElectron(node: Electron): T;
+  visitHalfCell(node: HalfCell): T;
+  visitCell(node: Cell): T;
   visitAtom(node: Atom): T;
   visitGroup(node: Group): T;
   visitBond(node: Bond): T;
@@ -216,6 +219,69 @@ export class Adduct extends Node {
     return [...this.components];
   }
 }
+
+export type ElectronCharge = "-" | "+";
+
+/// The free electron (grammar v0.12.0): a first-class species in
+/// half-reactions (`Fe^3+ + e^- -> Fe^2+`) and electrode notation.
+/// The charge is "-" for `e^-` and "+" for `e^+`; a leading
+/// coefficient counts electrons (`2e^-`). Electrons carry no atoms —
+/// they count in charge conservation only and are not InChI-able.
+export class Electron extends Node {
+  readonly type = "electron";
+  constructor(
+    readonly coefficient: string | undefined,
+    readonly charge: ElectronCharge,
+  ) {
+    super();
+  }
+  stoichiometricCoefficient(): number {
+    const own = this.coefficient === undefined ? Number.NaN : Number(this.coefficient);
+    return Number.isInteger(own) && own > 0 ? own : 1;
+  }
+  chargeValue(): number {
+    return this.charge === "+" ? 1 : -1;
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitElectron(this);
+  }
+}
+
+/// One half of an electrochemical cell (grammar v0.12.0): the
+/// species on one side of the salt bridge, in author order, joined
+/// by the phase boundary `|` — the electrode beside the electrolyte.
+export class HalfCell extends Node {
+  readonly type = "half-cell";
+  constructor(readonly species: Molecule[]) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitHalfCell(this);
+  }
+  children(): Node[] {
+    return [...this.species];
+  }
+}
+
+/// The electrochemical cell (grammar v0.12.0): two half-cells joined
+/// by the salt bridge `||` (`Zn(s) | Zn^2+(aq) || Cu^2+(aq) | Cu(s)`).
+export class Cell extends Node {
+  readonly type = "cell";
+  constructor(
+    readonly left: HalfCell,
+    readonly right: HalfCell,
+  ) {
+    super();
+  }
+  accept<T>(visitor: Visitor<T>): T {
+    return visitor.visitCell(this);
+  }
+  children(): Node[] {
+    return [this.left, this.right];
+  }
+}
+
+export type ReactionTerm = Molecule | Electron;
 
 export class Formula extends Node {
   readonly type = "formula";
@@ -537,8 +603,8 @@ export class ReactionConditions {
 export class Reaction extends Node {
   readonly type = "reaction";
   constructor(
-    readonly reactants: Molecule[],
-    readonly products: Molecule[],
+    readonly reactants: ReactionTerm[],
+    readonly products: ReactionTerm[],
     readonly arrow: ArrowKind = "forward",
     readonly conditions?: ReactionConditions,
   ) {
