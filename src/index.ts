@@ -23,6 +23,7 @@ import "./formatter/svg.js";
 import "./formatter/mathml.js";
 import "./formatter/html.js";
 import "./formatter/latex.js";
+import "./formatter/omml.js";
 import "./wire/to-wire.js";
 
 // Linter check registration happens as a side effect of this import
@@ -45,7 +46,7 @@ registerRenderer<string>("cml", (node) => {
 
 export { parseText as parse } from "./parser.js";
 export { fromModelJSON } from "./wire/from-wire.js";
-export { ParseError, AsciiChemError, LimitError } from "./errors.js";
+export { ParseError, AsciiChemError, LimitError, FormatError } from "./errors.js";
 export {
   MAX_INPUT_BYTES,
   MAX_NESTING_DEPTH,
@@ -62,6 +63,7 @@ export { StructuralSvgFormatter } from "./formatter/structural-svg.js";
 export { MathmlFormatter, renderMathml } from "./formatter/mathml.js";
 export { HtmlFormatter } from "./formatter/html.js";
 export { LatexFormatter } from "./formatter/latex.js";
+export { renderOmml } from "./formatter/omml.js";
 export { parseSmiles, writeSmiles, parseMolfile, writeMolfile };
 export { parseCif, writeCif };
 export { parseJcamp };
@@ -107,7 +109,7 @@ export {
   type InchiIdentity,
 } from "./inchi.js";
 export { chemomerAvailable, registerChemomerEngine } from "./inchi-chemomer.js";
-export { plurimathAvailable, registerPlurimathMath, registerPlurimathMathFromModule } from "./math-plurimath.js";
+export { plurimathAvailable, registerPlurimathMath, registerPlurimathMathFromModule, ommlForSource } from "./math-plurimath.js";
 export { initBrowserEngine } from "./parg/engine.js";
 export {
   runLinter,

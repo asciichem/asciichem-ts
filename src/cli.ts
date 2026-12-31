@@ -16,7 +16,7 @@
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParseError, AsciiChemError } from "./errors.js";
+import { ParseError, AsciiChemError, FormatError } from "./errors.js";
 import { parseText } from "./parser.js";
 import { parseSmiles, writeSmiles } from "./smiles.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
@@ -46,7 +46,6 @@ import type { Fetch } from "./resolver/adapter.js";
 // rejections (an unbonded formula's SMILES, a wire construct outside
 // the subset) ride the parse family instead — the reference's convert
 // maps every non-format failure to exit 1.
-class FormatError extends AsciiChemError {}
 
 // The command failure: the stderr line (already prefixed — "Parse
 // error: ", "Resolve error: ", ...) and the exit code the reference
@@ -437,6 +436,8 @@ function render(formula: Formula, format: string): string {
       return formula.accept(new HtmlFormatter());
     case "latex":
       return formula.accept(new LatexFormatter());
+    case "omml":
+      return formula.toOmml();
     // An unknown or unshipped formatter is the format family (exit 2),
     // the reference's `unknown formatter` shape.
     default:

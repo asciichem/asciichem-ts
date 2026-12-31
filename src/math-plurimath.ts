@@ -21,7 +21,12 @@ import { createRequire } from "node:module";
 import { AsciiChemError } from "./errors.js";
 
 interface PlurimathCompat<T = unknown> {
-  new (data: string, format: "asciimath"): { readonly data: T; toMathml(): string; toLatex(): string };
+  new (data: string, format: "asciimath"): {
+    readonly data: T;
+    toMathml(): string;
+    toLatex(): string;
+    toOmml(): string;
+  };
 }
 
 interface PlurimathDeepApi<T = unknown> {
@@ -32,6 +37,7 @@ interface PlurimathDeepApi<T = unknown> {
 interface PlurimathMathEngine {
   mathml(source: string): string;
   latex(source: string): string;
+  omml(source: string): string;
 }
 
 let engine: PlurimathMathEngine | null = null;
@@ -83,6 +89,9 @@ export async function registerPlurimathMath(): Promise<void> {
     latex(source: string): string {
       return new Plurimath(source, "asciimath").toLatex();
     },
+    omml(source: string): string {
+      return new Plurimath(source, "asciimath").toOmml();
+    },
   };
 }
 
@@ -116,6 +125,9 @@ export function registerPlurimathMathFromModule<T = unknown>(
       if (entries?.latex) return entries.latex.toLatex(new Plurimath(source, "asciimath").data);
       return new Plurimath(source, "asciimath").toLatex();
     },
+    omml(source: string): string {
+      return new Plurimath(source, "asciimath").toOmml();
+    },
   };
 }
 
@@ -125,4 +137,8 @@ export function mathmlForSource(source: string): string | null {
 
 export function latexForSource(source: string): string | null {
   return engine ? engine.latex(source) : null;
+}
+
+export function ommlForSource(source: string): string | null {
+  return engine ? engine.omml(source) : null;
 }

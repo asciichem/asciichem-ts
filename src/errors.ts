@@ -28,3 +28,8 @@ export class ParseError extends AsciiChemError {
  * path reports it as usual, while callers that care can catch
  * LimitError specifically. */
 export class LimitError extends ParseError {}
+
+/** A model construct the requested output format cannot render (for
+ * example OMML output for a non-math node, or an unknown formatter).
+ * The CLI maps it to exit 2 with the `Format error: ` prefix. */
+export class FormatError extends AsciiChemError {}
