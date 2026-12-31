@@ -23,6 +23,7 @@ import {
   Visitor,
   ZMatrix,
   registerRenderer,  PHASE_SPELLINGS, } from "../model.js";
+import { renderSpectrumPlot } from "./spectrum-plot.js";
 
 const FONT_SIZE = 16;
 const CHAR_WIDTH = FONT_SIZE * 0.62; // monospace-ish estimate
@@ -36,6 +37,9 @@ interface Segment {
 
 export class SvgFormatter implements Visitor<string> {
   visitFormula(formula: Formula): string {
+    if (formula.nodes.length === 1 && formula.nodes[0] instanceof Spectrum) {
+      return renderSpectrumPlot(formula.nodes[0]);
+    }
     const lines = formula.nodes.map((n) => this.segmentsFor(n));
     return this.document(lines);
   }
@@ -91,7 +95,7 @@ export class SvgFormatter implements Visitor<string> {
   }
 
   visitSpectrum(node: Spectrum): string {
-    return this.document([this.segmentsFor(node)]);
+    return renderSpectrumPlot(node);
   }
 
   visitCalculation(node: Calculation): string {
