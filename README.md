@@ -81,7 +81,11 @@ set the Ruby and Rust runtimes expose) and bidirectional CML through
 the leptris engine:
 
 ```sh
-asciichem convert -i "H_2O" -t html    # mathml|text|html|latex|svg|structural-svg|model-json|cml|smiles|molfile
+asciichem convert -i "H_2O" -t html    # mathml|text|html|latex|svg|structural-svg|model-json|cml|smiles|reaction-smiles|molfile|sdf|xyz
+asciichem convert -i "CCO>O>C=O" --from smiles -t reaction-smiles
+asciichem convert -i "CC(=O)O" --from smarts -t smiles
+asciichem convert -f records.sdf --from sdf -t smiles
+asciichem convert -f water.xyz --from xyz -t xyz
 asciichem roundtrip -i "H_2O"          # exit non-zero on a mismatch
 asciichem lint -i "H_2 + O_2 -> H_2O"  # -f json for the payload
 asciichem validate -i 'H_2O @cas("50-7-8")'
@@ -346,6 +350,60 @@ parseText("Zn(s) | Zn^2+(aq) || Cu^2+(aq) | Cu(s)"); // Cell with HalfCell sides
   `cell` (`left`/`right` molecule arrays); CML carries top-level
   electrons/cells through the `aci:` text channel and reaction electrons
   as atom-less molecules titled `electron`.
+
+## Structure interchange: atom maps, reaction SMILES, SMARTS, SDF, XYZ
+
+Reaction atom maps, reaction SMILES, the SMILES-compatible SMARTS
+subset, multi-record SDF, and XYZ coordinate records (issue
+[asciichem-ruby#348](https://github.com/asciichem/asciichem-ruby/issues/348)):
+
+```ts
+import {
+  parse, parseSmiles, writeSmiles, parseReactionSmiles, writeReactionSmiles,
+  parseSmarts, parseSdf, writeSdf, parseXyz, writeXyz,
+} from "asciichem";
+
+// Reaction atom maps: SMILES bracket `:n` ↔ Atom.atomMap ↔ `@map(n)`
+const mapped = parseSmiles("[C:1]O");
+mapped.toText();                      // "C@map(1)-O"
+parse("C@map(1)").toModelJSON();      // atom node carries "atomMap":"1"
+
+// Reaction SMILES: reactants>agents>products (agents ride the above condition)
+const reaction = parseReactionSmiles("[CH3:1][OH:2]>>[CH3:1]O");
+writeReactionSmiles(reaction);        // "[CH3:1][OH:2]>>[CH3:1]O"
+parseReactionSmiles("CCO>O>C=O").toText();  // "C-C-O ->[O] C=O"
+
+// SMARTS: the SMILES-compatible subset parses; query features reject explicitly
+parseSmarts("CC(=O)O");
+parseSmarts("*CC");                   // raises ParseError (SMARTS query feature '*')
+
+// Multi-record SDF ($$$$-delimited molblocks) and XYZ coordinate records
+const records = parseSdf(sdfText);    // => Formula[] (one Molecule each)
+const sdf = writeSdf(records);        // molblocks each ended by $$$$
+const coords = parseXyz(xyzText);     // => Formula[] (x2/y2/z2 coordinates)
+const xyz = writeXyz(coords);         // canonical XYZ records
+```
+
+- **Atom maps** ride `Atom.atomMap`, the wire's `atomMap`, the
+  canonical text `@map(n)`, and CML's `aci:atomMap` atom attribute.
+- **Reaction SMILES** parses into a forward `Reaction`; the agents
+  section maps to the above-arrow condition text (agent molecules
+  joined by ` . `). The writer rejects non-forward arrows, below-arrow
+  conditions, stoichiometric coefficients, and phase/state marks.
+- **SMARTS** query features (wildcards `*`, `[#6]`, `[NX3]`, `!`, `&`,
+  `|`, `,`, `;`, `$`, `~` bonds, unknown element symbols, lowercase
+  query letters) raise `ParseError` naming `SMARTS` — never silently
+  mis-parsed as SMILES.
+- **SDF** parses `$$$$`-delimited V2000 records into `Formula`s (one
+  `Molecule` each) and writes molblocks each ended by `$$$$`.
+- **XYZ** parses one or more records (atom count, comment line,
+  `Element x y z` lines) into `Formula`s whose atoms carry x2/y2/z2
+  coordinates; the writer emits six-decimal coordinates with a blank
+  comment line unless a comment argument is given.
+
+The CLI accepts the same grammars: `--from smiles` auto-detects reaction
+SMILES (`>`), and `--from reaction-smiles|smarts|sdf|xyz` selects them
+explicitly; `-t reaction-smiles|sdf|xyz` emits them.
 
 ## Conformance claim
 

@@ -129,7 +129,7 @@ const BOND_TYPES: Partial<Record<BondKind, number>> = {
 };
 const BOND_STEREO: Partial<Record<BondKind, number>> = { wedge: 1, hash: 6 };
 
-export function writeMolfile(molecule: Molecule, name = ""): string {
+export function writeMolfile(molecule: Molecule | Formula, name = ""): string {
   const { atoms: modelAtoms, edges: modelEdges } = buildGraph(molecule);
   if (modelEdges.length === 0 && modelAtoms.length > 1) {
     throw new ParseError("molecule has no bonds — a formula is not a structure");

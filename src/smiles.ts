@@ -1,12 +1,16 @@
 // SMILES parser + deterministic writer (the TypeScript mirror of
-// AsciiChem::Smiles). v1 subset deferrals, each raising an actionable
-// ParseError: chirality @/@@, E/Z bond directions / \, wildcards,
-// bonded ring closures the digit form cannot carry.
+// AsciiChem::Smiles). Supported: chirality @/@@, E/Z bond directions
+// / \, reaction atom maps (`[C:1]` -> Atom.atomMap), rings, branches.
+// Query features (SMARTS wildcards `*`, `[#6]`, `[NX3]`, `!`, `&`,
+// `|`, `~`, recursive `$(...)`) reject with an explicit ParseError —
+// never silently mis-handled as SMILES. `parseSmarts` accepts the
+// SMILES-compatible subset and rejects the rest.
 import { Atom, Bond, BondKind, Formula, Molecule, Node } from "./model.js";
 import { ParseError } from "./errors.js";
 import { checkLimits } from "./limits.js";
 import { buildGraph, linearize, Edge } from "./structure.js";
 import { aromaticRings, hydrogenValenceSum, implicitHydrogens } from "./perception.js";
+import { known } from "./periodic-table.js";
 
 const ORGANIC = ["Cl", "Br", "B", "C", "N", "O", "P", "S", "F", "I"];
 const AROMATIC = ["se", "as", "b", "c", "n", "o", "p", "s"];
@@ -14,6 +18,16 @@ const AROMATIC = ["se", "as", "b", "c", "n", "o", "p", "s"];
 export function parseSmiles(smiles: string): Formula {
   checkLimits(smiles, { nesting: false });
   const p = new SmilesParser(smiles);
+  return p.parse();
+}
+
+// Parses the SMILES-compatible SMARTS subset. Every SMILES form parses
+// identically; a SMARTS query feature raises ParseError naming the
+// feature (the v1 decision: reject explicitly, never treat a query
+// atom as a SMILES atom).
+export function parseSmarts(source: string): Formula {
+  checkLimits(source, { nesting: false });
+  const p = new SmilesParser(source);
   return p.parse();
 }
 
@@ -224,6 +238,11 @@ class SmilesParser {
 
   private readAtom(): Atom {
     if (this.peek() === "[") return this.bracketAtom();
+    if (this.peek() === "*") {
+      throw new ParseError(
+        `SMARTS query feature '*' (wildcard atom) is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+      );
+    }
 
     const two = this.source.slice(this.pos, this.pos + 2);
     const organic = ORGANIC.find((s) => two.startsWith(s));
@@ -250,7 +269,12 @@ class SmilesParser {
     const chirality = this.readChirality();
     const hydrogens = this.hcount();
     const charge = this.bracketCharge();
-    this.skipClass();
+    const atomMap = this.readAtomMap();
+    if (this.peek() !== "]") {
+      throw new ParseError(
+        `SMARTS query feature ${JSON.stringify(this.peek())} in bracket atom is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+      );
+    }
     this.expect("]");
     return new Atom(
       capitalize(symbol),
@@ -270,6 +294,12 @@ class SmilesParser {
       undefined,
       undefined,
       chirality,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      atomMap,
     );
   }
 
@@ -287,8 +317,23 @@ class SmilesParser {
     if (current !== undefined && /[A-Z]/.test(current)) {
       let sym = current;
       if (/[a-z]/.test(this.source[this.pos + 1] ?? "")) sym += this.source[this.pos + 1];
+      if (!known(sym)) {
+        throw new ParseError(
+          `SMARTS query feature or unknown element ${JSON.stringify(sym)} in bracket atom is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+        );
+      }
       this.pos += sym.length;
       return sym;
+    }
+    if (current !== undefined && /[#*!&|~;,$]/.test(current)) {
+      throw new ParseError(
+        `SMARTS query feature ${JSON.stringify(current)} in bracket atom is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+      );
+    }
+    if (current !== undefined && /[a-z]/.test(current)) {
+      throw new ParseError(
+        `SMARTS query feature ${JSON.stringify(current)} in bracket atom is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+      );
     }
     throw new ParseError(
       `expected an element symbol at position ${this.pos} in ${JSON.stringify(this.source)}`,
@@ -330,10 +375,19 @@ class SmilesParser {
     return count && count > 0 ? `${count}${sign}` : sign;
   }
 
-  private skipClass(): void {
-    if (this.peek() !== ":") return;
+  // `:n` — the reaction atom-map number (the SMILES atom class),
+  // carried on the model's Atom.atomMap and spelled `@map(n)` in the
+  // canonical AsciiChem text.
+  private readAtomMap(): string | undefined {
+    if (this.peek() !== ":") return undefined;
     this.pos += 1;
-    this.digits();
+    const map = this.digits();
+    if (map === undefined) {
+      throw new ParseError(
+        `expected an atom-map number after ':' at position ${this.pos} in ${JSON.stringify(this.source)}`,
+      );
+    }
+    return map;
   }
 
   private bondToken(): { kind: BondKind; direction?: "up" | "down" } {
@@ -352,6 +406,11 @@ class SmilesParser {
     }
     const kind = ch === undefined ? undefined : kinds[ch];
     if (!kind) {
+      if (ch === "~") {
+        throw new ParseError(
+          `SMARTS query feature '~' (any bond) is not supported at position ${this.pos} in ${JSON.stringify(this.source)}`,
+        );
+      }
       throw new ParseError(
         `expected a bond or atom at position ${this.pos} in ${JSON.stringify(this.source)}`,
       );
@@ -389,7 +448,7 @@ class SmilesParser {
   }
 
   private bondStart(): boolean {
-    return ["-", "=", "#", "$", ":", "/", "\\"].includes(this.peek() ?? "");
+    return ["-", "=", "#", "$", ":", "/", "\\", "~"].includes(this.peek() ?? "");
   }
 
   private digitStart(): boolean {
@@ -727,6 +786,7 @@ class DeterministicWriter {
       atom.isotope !== undefined ||
       atom.hydrogens !== undefined ||
       atom.chirality !== undefined ||
+      atom.atomMap !== undefined ||
       heteroNeedsH ||
       (!WRITER_ORGANIC.includes(atom.element) && !lowercase) ||
       (aromatic && !lowercase);
@@ -742,6 +802,7 @@ class DeterministicWriter {
       if (hyd !== 1) token += String(hyd);
     }
     if (atom.charge !== undefined) token += this.chargeSuffix(atom.charge);
+    if (atom.atomMap !== undefined) token += `:${atom.atomMap}`;
     return token + "]";
   }
 

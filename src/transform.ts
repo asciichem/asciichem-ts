@@ -72,6 +72,7 @@ interface AtomCapture {
   xFract?: string;
   yFract?: string;
   zFract?: string;
+  atomMap?: string;
 }
 interface BondCapture {
   kind: "bond";
@@ -229,6 +230,7 @@ class AtomBuilder {
       floatOrNil(c.xFract),
       floatOrNil(c.yFract),
       floatOrNil(c.zFract),
+      nilToUndefined(c.atomMap),
     );
   }
 

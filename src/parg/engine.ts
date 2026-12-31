@@ -33,13 +33,13 @@ import { ParseError } from "../errors.js";
 // Version the vendored artifact was built from; load fails loudly on
 // drift so the engine never runs a stale grammar (mirrors
 // PargEngine::PARG_GRAMMAR_VERSION in asciichem-ruby).
-const PARG_GRAMMAR_VERSION = "0.12.0";
+const PARG_GRAMMAR_VERSION = "0.13.0";
 
 // SHA-256 of the vendored artifact bytes — pins the vendored revision
 // byte-exactly (parsanol's own checksum verifies the artifact's
 // grammar-source integrity; this pins the vendored copy).
 const ARTIFACT_SHA256 =
-  "713707cd6a18f69488f6b656cf61783cbfd5efe24261699f2ea27fc4140b8025";
+  "5ba6fa3923aa17c57c4f343253c05f35c2de23a49d7cbe91db5ae0e2ce7df20a";
 
 const ENTRY = "formula";
 
@@ -375,6 +375,7 @@ const ATOM_FIELDS: Record<string, string> = {
   x_fract: "xFract",
   y_fract: "yFract",
   z_fract: "zFract",
+  atom_map: "atomMap",
 };
 
 function adaptAtom(node: ShapeNode): unknown {

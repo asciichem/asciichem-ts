@@ -18,12 +18,15 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ParseError, AsciiChemError, FormatError } from "./errors.js";
 import { parseText } from "./parser.js";
-import { parseSmiles, writeSmiles } from "./smiles.js";
+import { parseSmiles, parseSmarts } from "./smiles.js";
+import { parseReactionSmiles, writeReactionSmiles } from "./reaction-smiles.js";
+import { parseSdf, writeSdf } from "./sdf.js";
+import { parseXyz, writeXyz } from "./xyz.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
 import { parseMhchem } from "./mhchem.js";
-import { Formula, Molecule, Reaction, ReactionCascade, ReactionTerm } from "./model.js";
+import { Formula, Molecule, Node, Reaction, ReactionCascade, ReactionTerm } from "./model.js";
 import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
 import { LatexFormatter } from "./formatter/latex.js";
@@ -338,17 +341,27 @@ function sourceText(args: ParsedArgs, stdin?: () => string): string | undefined 
 
 // One ingestion point per input grammar (TODO.v2 09): every grammar
 // funnels into the same model, so every output format works regardless
-// of the input language. Molfile input may be a file path.
-function ingest(source: string, from: string): Formula {
+// of the input language. Multi-record grammars (SDF, XYZ) return an
+// array; the reaction grammars return a bare Reaction node.
+function ingest(source: string, from: string): Node | Node[] {
   switch (from) {
     case "asciichem":
       return parseText(source);
     case "smiles":
-      return parseSmiles(source);
+      return source.includes(">") ? parseReactionSmiles(source) : parseSmiles(source);
+    case "reaction-smiles":
+    case "reaction_smiles":
+      return parseReactionSmiles(source);
+    case "smarts":
+      return parseSmarts(source);
     case "molfile": {
       const text = existsSync(source) ? readFileSync(source, "utf8") : source;
       return new Formula([parseMolfile(text)]);
     }
+    case "sdf":
+      return parseSdf(source);
+    case "xyz":
+      return parseXyz(source);
     case "cif":
       return parseCif(source);
     case "jcamp":
@@ -363,24 +376,16 @@ function ingest(source: string, from: string): Formula {
 
 // Molecules anywhere at the top level: direct formula nodes plus
 // reaction terms. Identity derivation needs exactly one molecule.
-function moleculesIn(formula: Formula): Molecule[] {
-  const molecules: Molecule[] = [];
-  for (const node of formula.nodes) {
-    if (node instanceof Reaction) {
-      for (const term of [...node.reactants, ...node.products]) {
-        if (term instanceof Molecule) molecules.push(term);
-      }
-    } else if (node instanceof ReactionCascade) {
-      for (const step of node.steps) {
-        for (const term of [...step.reactants, ...step.products]) {
-          if (term instanceof Molecule) molecules.push(term);
-        }
-      }
-    } else if (node instanceof Molecule) {
-      molecules.push(node);
-    }
+function moleculesIn(node: Node): Molecule[] {
+  if (node instanceof Formula) return node.nodes.flatMap(moleculesIn);
+  if (node instanceof Reaction) {
+    return [...node.reactants, ...node.products].filter(
+      (term): term is Molecule => term instanceof Molecule,
+    );
   }
-  return molecules;
+  if (node instanceof ReactionCascade) return node.steps.flatMap(moleculesIn);
+  if (node instanceof Molecule) return [node];
+  return [];
 }
 
 // -- convert ------------------------------------------------------------
@@ -394,56 +399,68 @@ function cmdConvert(args: ParsedArgs, io: CliIo): Failure | null {
   if (source === undefined) {
     return failure(1, "Parse error: ", "provide -i INPUT or -f FILE");
   }
-  let formula: Formula;
+  let ingested: Node | Node[];
   try {
-    formula = ingest(source, flag(args, "from") ?? "asciichem");
+    ingested = ingest(source, flag(args, "from") ?? "asciichem");
   } catch (error) {
     if (error instanceof ParseError) return failure(1, "Parse error: ", error);
     throw error;
   }
-  let rendered: string;
+  const records: readonly Node[] = Array.isArray(ingested) ? ingested : [ingested];
   try {
-    rendered = render(formula, flag(args, "t", "format") ?? "mathml");
+    for (const record of records) {
+      emit(io.out, render(record, flag(args, "t", "format") ?? "mathml"));
+    }
   } catch (error) {
     if (error instanceof FormatError) return failure(2, "Format error: ", error);
     if (error instanceof ParseError) return failure(1, "Parse error: ", error);
     throw error;
   }
-  emit(io.out, rendered);
   return null;
 }
 
-function render(formula: Formula, format: string): string {
+// Ruby String#chomp: drop one trailing newline.
+function chomp(text: string): string {
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
+function render(record: Node, format: string): string {
   switch (format) {
     case "mathml":
-      return renderMathml(formula);
+      return renderMathml(record as Formula);
     case "text":
-      return formula.toText();
+      return record.toText();
     case "svg":
-      return formula.toSvg();
+      return record.toSvg();
     case "structural-svg":
-      return formula.toStructuralSvg();
+      return record.toStructuralSvg();
     case "model-json":
-      return JSON.stringify(formula.toModelJSON());
+      return JSON.stringify(record.toModelJSON());
     case "cml":
-      return formulaToCml(formula);
+      return formulaToCml(record instanceof Formula ? record : new Formula([record]));
     case "smiles":
-      return writeSmiles(formula);
+      return record.toSmiles();
     case "cif":
-      return writeCif(formula);
+      return writeCif(record);
     case "molfile": {
-      const molecule = formula.nodes[0];
+      const molecule = record instanceof Formula ? record.nodes[0] : record;
       if (!(molecule instanceof Molecule)) {
         throw new ParseError("molfile output needs a molecule");
       }
       return writeMolfile(molecule);
     }
+    case "reaction-smiles":
+      return writeReactionSmiles(record);
+    case "sdf":
+      return chomp(writeSdf(record));
+    case "xyz":
+      return chomp(writeXyz(record));
     case "html":
-      return formula.accept(new HtmlFormatter());
+      return record.accept(new HtmlFormatter());
     case "latex":
-      return formula.accept(new LatexFormatter());
+      return record.accept(new LatexFormatter());
     case "omml":
-      return formula.toOmml();
+      return record.toOmml();
     // An unknown or unshipped formatter is the format family (exit 2),
     // the reference's `unknown formatter` shape.
     default:
@@ -669,13 +686,14 @@ function cmdIdentity(args: ParsedArgs, io: CliIo): Failure | null {
   // The reference parses whatever read_source gives — no input means
   // the empty string, whose parse failure is an identity error (5).
   const source = sourceText(args, io.stdin) ?? "";
-  let formula: Formula;
+  let ingested: Node | Node[];
   try {
-    formula = ingest(source, flag(args, "from") ?? "asciichem");
+    ingested = ingest(source, flag(args, "from") ?? "asciichem");
   } catch (error) {
     return failure(5, "Identity error: ", error);
   }
-  const molecules = moleculesIn(formula);
+  const records: readonly Node[] = Array.isArray(ingested) ? ingested : [ingested];
+  const molecules = records.flatMap(moleculesIn);
   if (molecules.length !== 1) {
     return failure(
       5,

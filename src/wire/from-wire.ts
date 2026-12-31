@@ -87,6 +87,12 @@ function fromNode(wire: AnyWire): Node {
         undefined, // z2
         undefined, // atomParity (the wire carries derived R/S, not stored parity)
         optionalString(wire.chirality),
+        undefined, // spinMultiplicity
+        undefined, // atomTitle
+        undefined, // xFract
+        undefined, // yFract
+        undefined, // zFract
+        optionalString(wire.atomMap),
       );
     case "bond":
       return new Bond(

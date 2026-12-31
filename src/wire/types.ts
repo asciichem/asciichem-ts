@@ -20,6 +20,7 @@ export interface Atom {
   readonly aromatic?: boolean;
   readonly hydrogens?: number;
   readonly chirality?: "TH1" | "TH2";
+  readonly atomMap?: string;
 }
 
 export interface Bond {
@@ -99,7 +100,7 @@ export interface Group {
 export interface Identifier {
   readonly type: "identifier";
   readonly value: string;
-  readonly convention: "cas" | "inchi" | "inchikey" | "smiles" | "canonical-smiles" | "iupac-name" | "pubchem-cid" | "chebi";
+  readonly convention: "cas" | "inchi" | "inchikey" | "smiles" | "canonical-smiles" | "iupac-name" | "pubchem-cid" | "chebi" | "chembl" | "wikidata-qid";
   readonly dictRef?: string;
 }
 

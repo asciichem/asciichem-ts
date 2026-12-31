@@ -321,6 +321,9 @@ export class Atom extends Node {
     readonly xFract?: number,
     readonly yFract?: number,
     readonly zFract?: number,
+    /** The reaction atom-map number (SMILES bracket `:n`, grammar
+     * `@map(n)`) — an atom-map id, never a structure field. */
+    readonly atomMap?: string,
     /** The atom's heavy ligands in the chirality marks' REFERENCE
      * order — the SMILES semantic order (previous atom, ring digits
      * in order, branches in order, continuation), as atom indices.
@@ -359,6 +362,7 @@ export class Atom extends Node {
       "xFract" in changes ? changes.xFract : this.xFract,
       "yFract" in changes ? changes.yFract : this.yFract,
       "zFract" in changes ? changes.zFract : this.zFract,
+      "atomMap" in changes ? changes.atomMap : this.atomMap,
       "ligandOrder" in changes ? changes.ligandOrder : this.ligandOrder,
     );
   }

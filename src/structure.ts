@@ -9,7 +9,7 @@
 //   tokens for consecutive edges, ring-closure digits for the rest,
 //   with interval-aware digit reuse (digits pair by occurrence order,
 //   so overlapping intervals never share a digit).
-import { Atom, Bond, Group, Molecule, Node } from "./model.js";
+import { Atom, Bond, Formula, Group, Molecule, Node } from "./model.js";
 import { ParseError } from "./errors.js";
 
 export interface Edge {
@@ -29,7 +29,7 @@ export interface Edge {
   shape?: "chain" | "branch" | "ring";
 }
 
-export function buildGraph(molecule: Molecule): { atoms: Atom[]; edges: Edge[] } {
+export function buildGraph(molecule: Molecule | Formula): { atoms: Atom[]; edges: Edge[] } {
   const atoms: Atom[] = [];
   const edges: Edge[] = [];
   let pending: Bond | undefined;
