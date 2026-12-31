@@ -12,6 +12,7 @@ import { parseSmiles, writeSmiles } from "./smiles.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
+import { parseMhchem, translateMhchem } from "./mhchem.js";
 import { formulaToCml, parseCmlToFormula, initCml, CmlError, CML_NAMESPACE, ACI_NAMESPACE } from "./cml.js";
 import { registerRenderer } from "./model.js";
 import { Formula, Molecule } from "./model.js";
@@ -64,6 +65,7 @@ export { LatexFormatter } from "./formatter/latex.js";
 export { parseSmiles, writeSmiles, parseMolfile, writeMolfile };
 export { parseCif, writeCif };
 export { parseJcamp };
+export { parseMhchem, translateMhchem };
 export { renderSpectrumPlot } from "./formatter/spectrum-plot.js";
 export {
   formulaToCml,

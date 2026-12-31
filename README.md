@@ -241,6 +241,40 @@ asciichem convert -i "crystal[NaCl](a=5.64,sg=Fm-3m){Na@f(0,0,0)}" -t cif
   atom-site loop with fractional coordinates; `crystal → CIF → parseCif`
   reproduces the same model.
 
+## mhchem import
+
+Import of LaTeX `mhchem` notation (`\ce{...}` / `\pu{...}`) into the
+semantic model (issue
+[asciichem-ruby#345](https://github.com/asciichem/asciichem-ruby/issues/345)):
+
+```ts
+import { parseMhchem, translateMhchem } from "asciichem";
+
+parseMhchem("\\ce{2H2 + O2 -> 2H2O}").toText(); // "2H_2 + O_2 -> 2H_2O"
+translateMhchem("\\ce{H2O}");                   // "H_2O"
+```
+
+```sh
+asciichem convert -i '\ce{2H2 + O2 -> 2H2O}' --from mhchem -t text
+```
+
+The importer translates the supported subset into canonical AsciiChem text
+and parses that with the one parser. Supported: formula subscripts
+(`H2O` → `H_2O`), `_`/`^` groups (`Ca^{2+}`, `SO4^{2-}`), isotope prefixes
+(`^{14}C`, `^14C` → `^14C`; left subscripts `^{14}_{6}C` → `^14_6C`),
+charges (`Na+`, `Fe3+`, `SO4^2-`), coefficients (`2 H2O` → `2H_2O`), groups
+(`Ca(OH)2` → `Ca(OH)_2`), states `(s)/(l)/(g)/(aq)` and `\text{(l)}`,
+arrows `->`, `<-`, `<=>`, `<->` (shifted `<=>>`/`<<=>` map to `<=>`),
+conditions `->[above]`/`->[][below]`/`->[above][below]`, cascades, bonds
+`-`, `=`, `#`, `\bond{...}` (`->`→`~>`, `>`→`>-`, `<`→`-<`, `~`→`~~`),
+LaTeX's `\equiv{}`, adducts `.` and `\cdot`, and `\pu{...}`/`$...$` math
+(embedded-math node, content verbatim; rendering stays Plurimath).
+Unsupported constructs throw a positioned `ParseError`
+(`mhchem: <reason> at character N`). `\ce{...}` imports round-trip
+through `toLatex()` and re-import (documented limits: below-only arrow
+conditions flatten in `to_latex`; `\pu` math is not re-imported through
+Plurimath LaTeX).
+
 ## JCAMP-DX and spectrum plots
 
 JCAMP-DX import and the spectrum stick-plot SVG formatter (issue

@@ -22,6 +22,7 @@ import { parseSmiles, writeSmiles } from "./smiles.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
 import { parseCif, writeCif } from "./cif.js";
 import { parseJcamp } from "./jcamp.js";
+import { parseMhchem } from "./mhchem.js";
 import { Formula, Molecule, Reaction, ReactionCascade } from "./model.js";
 import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
@@ -354,6 +355,8 @@ function ingest(source: string, from: string): Formula {
     case "jcamp":
     case "jdx":
       return parseJcamp(source);
+    case "mhchem":
+      return parseMhchem(source);
     default:
       throw new ParseError(`unknown --from grammar: ${from}`);
   }
