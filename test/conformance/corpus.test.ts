@@ -153,7 +153,9 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       // The structure-reference family owns the input+smiles cases
       // (the standalone ingest edge); plain parser fixtures never
       // carry a smiles source.
-      f.smiles === undefined,
+      f.smiles === undefined &&
+      // The spectrum-svg family owns the spectrum plot goldens.
+      f.spectrumSvg === undefined,
   );
   const identifierCases = fixtures.filter(
     (f) => typeof f.convention === "string" && typeof f.value === "string" && typeof f.valid === "boolean",
