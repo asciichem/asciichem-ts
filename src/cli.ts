@@ -40,7 +40,7 @@ import {
   NetFetch,
   ResolverRegistry,
   Substance,
-  citationXml,
+  citationWrite,
 } from "./index.js";
 import { balance, mass, oxidation, formatMass, formatOxidation, QuantitiesError } from "./quantities.js";
 import type { Fetch } from "./resolver/adapter.js";
@@ -807,7 +807,8 @@ async function cmdCite(args: ParsedArgs, io: CliIo, deps: CliDeps): Promise<Fail
     return failure(4, prefix, `${flag(args, "source") ?? "pubchem"} does not know ${JSON.stringify(selected.value)}`);
   }
   try {
-    emit(io.out, await citationXml(substance));
+    const format = flag(args, "t", "format") ?? "relaton";
+    emit(io.out, await citationWrite(substance, format));
   } catch (error) {
     if (error instanceof AsciiChemError) return failure(4, prefix, error);
     throw error;

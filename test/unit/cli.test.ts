@@ -362,6 +362,106 @@ describe("resolve and cite (injected seams)", () => {
     ).toBe(4);
     expect(noName.stderr()).toContain("unknown resolver source");
   });
+
+  it("cite emits BibTeX, CSL-JSON, and RIS through --format", async () => {
+    const bibtex = run(["cite", "--cas", "7732-18-5", "--format", "bibtex"]);
+    expect(await runCli(["cite", "--cas", "7732-18-5", "--format", "bibtex"], bibtex.io, deps())).toBe(0);
+    expect(bibtex.stdout().startsWith("@misc{pubchem:cas:7732-18-5,\n")).toBe(true);
+    expect(bibtex.stdout()).toContain(
+      "  title = {water - PubChem, U.S. National Library of Medicine substance record},",
+    );
+
+    const csl = run(["cite", "--cas", "7732-18-5", "-t", "csl"]);
+    expect(await runCli(["cite", "--cas", "7732-18-5", "-t", "csl"], csl.io, deps())).toBe(0);
+    const item = JSON.parse(csl.stdout()) as Record<string, unknown>;
+    expect(item.id).toBe("pubchem:cas:7732-18-5");
+    expect(item.type).toBe("dataset");
+    expect(item).not.toHaveProperty("URL");
+
+    const ris = run(["cite", "--cas", "7732-18-5", "-t", "ris"]);
+    expect(await runCli(["cite", "--cas", "7732-18-5", "-t", "ris"], ris.io, deps())).toBe(0);
+    expect(ris.stdout().startsWith("TY  - DATA\n")).toBe(true);
+    expect(ris.stdout()).toContain("ER  - \n");
+
+    // The default stays Relaton XML.
+    const relaton = run(["cite", "--cas", "7732-18-5"]);
+    expect(await runCli(["cite", "--cas", "7732-18-5"], relaton.io, deps())).toBe(0);
+    expect(relaton.stdout()).toContain('type="dataset"');
+  });
+
+  it("cite rejects an unknown format as a citation error (exit 4)", async () => {
+    const cli = run(["cite", "--cas", "7732-18-5", "-t", "endnote"]);
+    expect(await runCli(["cite", "--cas", "7732-18-5", "-t", "endnote"], cli.io, deps())).toBe(4);
+    expect(cli.stderr().startsWith("Cite error: ")).toBe(true);
+    expect(cli.stderr()).toContain("unknown citation format");
+    expect(cli.stderr()).toContain("formats: relaton, bibtex, csl, ris");
+  });
+
+  it("resolve and cite support --source with the new registries", async () => {
+    const provenance = {
+      type: "provenance",
+      source: "chebi",
+      retrievedAt: "2026-01-05T09:30:00Z",
+      attribution: "ChEBI (CC BY 4.0)",
+    };
+    const chebiSubstance = Substance.fromWire({
+      type: "substance-record",
+      preferredName: "acetylsalicylic acid",
+      identifiers: [
+        {
+          identifier: { type: "identifier", value: "CHEBI:15365", convention: "chebi" },
+          provenance,
+        },
+        {
+          identifier: {
+            type: "identifier",
+            value: "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+            convention: "inchikey",
+          },
+          provenance,
+        },
+      ],
+    });
+    const chebiDeps = () => ({
+      registry: new ResolverRegistry(
+        new Map([
+          [
+            "chebi",
+            () => ({
+              supports: (convention: string) => convention === "inchikey",
+              async resolve() {
+                return chebiSubstance;
+              },
+            }),
+          ],
+        ]),
+      ),
+      fetch: { get: async () => null } as unknown as Fetch,
+      cache: new Cache({ base: "/nonexistent-asciichem-cli-test" }),
+    });
+
+    const resolved = run(["resolve", "--inchikey", "BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "--source", "chebi", "-t", "text"]);
+    expect(
+      await runCli(
+        ["resolve", "--inchikey", "BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "--source", "chebi", "-t", "text"],
+        resolved.io,
+        chebiDeps(),
+      ),
+    ).toBe(0);
+    expect(resolved.stdout()).toBe("acetylsalicylic acid\n");
+
+    const cited = run(["cite", "--inchikey", "BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "--source", "chebi", "-t", "bibtex"]);
+    expect(
+      await runCli(
+        ["cite", "--inchikey", "BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "--source", "chebi", "-t", "bibtex"],
+        cited.io,
+        chebiDeps(),
+      ),
+    ).toBe(0);
+    expect(cited.stdout().startsWith("@misc{BSYNRYMUTXBXSQ-UHFFFAOYSA-N,\n")).toBe(true);
+    expect(cited.stdout()).toContain("ChEBI, European Bioinformatics Institute (EMBL-EBI)");
+    expect(cited.stdout()).toContain("https://www.ebi.ac.uk/chebi/searchId.do?chebiId=CHEBI:15365");
+  });
 });
 
 describe("usage posture", () => {

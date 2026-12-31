@@ -20,7 +20,7 @@
 // growing the engine's serialize options.
 import { AsciiChemError } from "./errors.js";
 import * as leptrisNamespace from "leptris";
-import { provenanceNoteText, type Substance } from "./resolver/substance.js";
+import { provenanceNoteText, type Provenance, type Substance } from "./resolver/substance.js";
 
 export class CitationError extends AsciiChemError {}
 
@@ -61,6 +61,39 @@ export const CITATION_PROFILES: Record<string, CitationProfile> = {
       return cas === null ? null : `CAS RN ${cas}`;
     },
   },
+  wikidata: {
+    publisher: "Wikidata, Wikimedia Foundation",
+    linkFor: (substance) => {
+      const qid = identifierValue(substance, "wikidata-qid");
+      return qid === null ? null : `https://www.wikidata.org/wiki/${qid}`;
+    },
+    identifierFor: (substance) => {
+      const qid = identifierValue(substance, "wikidata-qid");
+      return qid === null ? null : `Wikidata ${qid}`;
+    },
+  },
+  chebi: {
+    publisher: "ChEBI, European Bioinformatics Institute (EMBL-EBI)",
+    linkFor: (substance) => {
+      const id = identifierValue(substance, "chebi");
+      return id === null ? null : `https://www.ebi.ac.uk/chebi/searchId.do?chebiId=${id}`;
+    },
+    identifierFor: (substance) => {
+      const id = identifierValue(substance, "chebi");
+      return id === null ? null : `ChEBI ${id}`;
+    },
+  },
+  chembl: {
+    publisher: "ChEMBL, European Bioinformatics Institute (EMBL-EBI)",
+    linkFor: (substance) => {
+      const id = identifierValue(substance, "chembl");
+      return id === null ? null : `https://www.ebi.ac.uk/chembl/compound_report_card/${id}/`;
+    },
+    identifierFor: (substance) => {
+      const id = identifierValue(substance, "chembl");
+      return id === null ? null : `ChEMBL ${id}`;
+    },
+  },
 };
 
 // The fallback profile for sources without a dedicated entry: no
@@ -78,6 +111,24 @@ const DEFAULT_PROFILE: CitationProfile = {
 function profileFor(source: string): CitationProfile {
   return CITATION_PROFILES[source] ?? DEFAULT_PROFILE;
 }
+
+// The citation format writers (#349): Relaton XML (default), BibTeX,
+// CSL-JSON, and RIS.
+export const CITATION_FORMATS = ["relaton", "bibtex", "csl", "ris"] as const;
+
+// LaTeX special-character escapes for BibTeX field values.
+const BIBTEX_ESCAPES: Record<string, string> = {
+  "\\": "\\textbackslash{}",
+  "{": "\\{",
+  "}": "\\}",
+  "&": "\\&",
+  "%": "\\%",
+  "$": "\\$",
+  "#": "\\#",
+  _: "\\_",
+  "~": "\\textasciitilde{}",
+  "^": "\\textasciicircum{}",
+};
 
 // The relaton-models schema version relaton-bib 2.1.9 renders on every
 // bibitem (`Relaton.schema_versions["relaton-models"]`); the corpus
@@ -125,30 +176,193 @@ function accessedOn(substance: Substance): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-// Builds a dataset-type bibitem payload for the substance as cited
-// from its recorded source. Throws CitationError when the substance
-// carries no provenance (hand-built, not resolved).
-export function buildBibitem(substance: Substance): BibitemPayload {
+interface CitationFields {
+  readonly title: string;
+  readonly docidentifierType: string;
+  readonly docidentifier: string;
+  readonly publisher: string;
+  readonly accessedOn: string;
+  readonly link: string | null;
+  readonly keywords: string[];
+  readonly note: string | null;
+}
+
+function requireProvenance(substance: Substance): Provenance {
   const provenance = substance.provenance();
   if (provenance === null || provenance.source === undefined || provenance.source === "") {
     throw new CitationError("substance has no provenance - resolve it first (AsciiChem::Resolver)");
   }
+  return provenance;
+}
 
-  const profile = profileFor(provenance.source);
+// The version-independent citation fields shared by every format
+// writer: the Relaton payload and the plain-text formats.
+function citationFields(
+  substance: Substance,
+  profile: CitationProfile,
+  provenance: Provenance,
+): CitationFields {
   const publisher = profile.publisher ?? provenance.source;
-  const docid = profile.identifierFor(substance) ?? `${provenance.source} substance`;
-
   return {
-    bibitemType: "dataset",
     title: `${titleBase(substance)} - ${publisher} substance record`,
     docidentifierType: provenance.source,
-    docidentifier: docid,
+    docidentifier: profile.identifierFor(substance) ?? `${provenance.source} substance`,
     publisher,
     accessedOn: accessedOn(substance),
     link: profile.linkFor(substance),
     keywords: substance.identifiers.map((identifier) => `${identifier.convention}=${identifier.value}`),
     note: provenanceNoteText(provenance),
   };
+}
+
+// Builds a dataset-type bibitem payload for the substance as cited
+// from its recorded source. Throws CitationError when the substance
+// carries no provenance (hand-built, not resolved).
+export function buildBibitem(substance: Substance): BibitemPayload {
+  const provenance = requireProvenance(substance);
+  const fields = citationFields(substance, profileFor(provenance.source), provenance);
+  return {
+    bibitemType: "dataset",
+    title: fields.title,
+    docidentifierType: fields.docidentifierType,
+    docidentifier: fields.docidentifier,
+    publisher: fields.publisher,
+    accessedOn: fields.accessedOn,
+    link: fields.link,
+    keywords: fields.keywords,
+    note: fields.note,
+  };
+}
+
+// The citation fields shared by the plain-text formats (BibTeX,
+// CSL-JSON, RIS): the Relaton fields plus the deterministic entry
+// key, year, and note text.
+interface CitationData {
+  readonly key: string;
+  readonly title: string;
+  readonly publisher: string;
+  readonly year: string;
+  readonly accessedOn: string;
+  readonly link: string | null;
+  readonly keywords: string[];
+  readonly note: string;
+}
+
+function citationData(substance: Substance): CitationData {
+  const provenance = requireProvenance(substance);
+  const fields = citationFields(substance, profileFor(provenance.source), provenance);
+  return {
+    key: entryKey(substance, provenance),
+    title: fields.title,
+    publisher: fields.publisher,
+    year: fields.accessedOn.slice(0, 4),
+    accessedOn: fields.accessedOn,
+    link: fields.link,
+    keywords: fields.keywords,
+    note: noteText(fields, provenance),
+  };
+}
+
+// Deterministic entry key: the InChIKey when present, otherwise
+// source:convention:value of the first identifier, sanitized to
+// BibTeX-key-safe characters.
+function entryKey(substance: Substance, provenance: Provenance): string {
+  const key = substance.identifierValue("inchikey");
+  if (key !== undefined && key !== "") return key;
+  const first = substance.identifiers[0];
+  const raw = first !== undefined
+    ? `${provenance.source}:${first.convention}:${first.value}`
+    : provenance.source;
+  return raw.replace(/[^A-Za-z0-9:._-]/g, "_");
+}
+
+// The note: identifier, source, retrieval date, and the provenance
+// sentence (version + attribution) when it has content.
+function noteText(fields: CitationFields, provenance: Provenance): string {
+  const parts = [
+    fields.docidentifier,
+    `source: ${provenance.source}`,
+    `retrieved: ${fields.accessedOn}`,
+  ];
+  const provenanceNote = provenanceNoteText(provenance);
+  if (provenanceNote !== null) parts.push(provenanceNote);
+  return parts.filter((part) => part !== "").join("; ");
+}
+
+function bibtexEscape(text: string): string {
+  return text.replace(/[\\{}&%$#_~^]/g, (char) => BIBTEX_ESCAPES[char]);
+}
+
+// BibTeX @misc entry: deterministic key (InChIKey else
+// source:convention:value), title, year, howpublished = \url{link}
+// when the source has a link, and a note carrying the identifier,
+// source, retrieval date, and provenance attribution.
+export function citationBibtex(substance: Substance): string {
+  const data = citationData(substance);
+  const lines = [`@misc{${data.key},`];
+  lines.push(`  title = {${bibtexEscape(data.title)}},`);
+  lines.push(`  year = {${data.year}},`);
+  if (data.link !== null) lines.push(`  howpublished = {\\url{${data.link}}},`);
+  lines.push(`  note = {${bibtexEscape(data.note)}}`);
+  lines.push("}");
+  return lines.join("\n");
+}
+
+// CSL-JSON item (one object, compact, fixed key order).
+export function citationCslJson(substance: Substance): string {
+  const data = citationData(substance);
+  const item: Record<string, unknown> = {
+    id: data.key,
+    type: "dataset",
+    title: data.title,
+    publisher: data.publisher,
+  };
+  if (data.link !== null) item.URL = data.link;
+  item.accessed = {
+    "date-parts": [data.accessedOn.split("-").map((part) => Number.parseInt(part, 10))],
+  };
+  item.note = data.note;
+  item.keyword = data.keywords.join(", ");
+  return JSON.stringify(item);
+}
+
+// RIS record: TY DATA with TI/AU/PY/UR/N1/ID/KW fields and the ER
+// terminator.
+export function citationRis(substance: Substance): string {
+  const data = citationData(substance);
+  const lines = [
+    "TY  - DATA",
+    `TI  - ${data.title}`,
+    `AU  - ${data.publisher}`,
+    `PY  - ${data.year}`,
+  ];
+  if (data.link !== null) lines.push(`UR  - ${data.link}`);
+  lines.push(`N1  - ${data.note}`);
+  lines.push(`ID  - ${data.key}`);
+  for (const keyword of data.keywords) lines.push(`KW  - ${keyword}`);
+  lines.push("ER  - ");
+  return lines.join("\n");
+}
+
+// The citation format writers (#349): Relaton XML (default), BibTeX,
+// CSL-JSON, and RIS. One citation per (substance, source).
+export async function citationWrite(substance: Substance, format = "relaton"): Promise<string> {
+  switch (String(format)) {
+    case "relaton":
+      return citationXml(substance);
+    case "bibtex":
+      return citationBibtex(substance);
+    case "csl":
+    case "csl-json":
+    case "csl_json":
+      return citationCslJson(substance);
+    case "ris":
+      return citationRis(substance);
+    default:
+      throw new CitationError(
+        `unknown citation format ${JSON.stringify(format)} (formats: ${CITATION_FORMATS.join(", ")})`,
+      );
+  }
 }
 
 // The leptris engine's init is one-shot and idempotent; every Sync
