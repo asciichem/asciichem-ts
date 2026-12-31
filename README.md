@@ -42,6 +42,15 @@ npm install @plurimath/plurimath   # the math engine (native TS Plurimath)
 await registerPlurimathMath();        # before rendering (warms the XML layer)
 ```
 
+`-t omml` (and `renderOmml(node)` / `node.toOmml()`) emits Office Math
+Markup for embedded-math nodes through Plurimath's OMML writer — the same
+`<m:oMathPara>` document as the Ruby reference (issue
+[asciichem-ruby#350](https://github.com/asciichem/asciichem-ruby/issues/350)).
+Non-math nodes throw `FormatError` (the CLI's `Format error: ` exit-2
+family). In the math-less posture the embedded-math source degrades into a
+plain `<m:oMath><m:r><m:t>…` run, the same degradation contract as the
+other math formats.
+
 ## Usage
 
 ```ts

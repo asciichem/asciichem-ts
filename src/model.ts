@@ -162,6 +162,11 @@ export abstract class Node {
     return renderWith<string>("molfile", this);
   }
 
+  // OMML for embedded math (requires the Plurimath math extra).
+  toOmml(): string {
+    return renderWith<string>("omml", this);
+  }
+
   // CML wire (requires the leptris engine warm-up: `await initCml()`).
   toCml(): string {
     return renderWith<string>("cml", this);
