@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { parseText } from "../../src/parser.js";
 import { ParseError } from "../../src/errors.js";
-import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif } from "../../src/index.js";
+import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif, parseJcamp } from "../../src/index.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
 import { buildGraph } from "../../src/structure.js";
 import { validIdentifier } from "../../src/identifiers.js";
@@ -184,6 +184,8 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   const writeCases = fixtures.filter((f) => typeof f.writtenMolfile === "string");
   const molfileCases = fixtures.filter((f) => typeof f.molfile === "string");
   const cifCases = fixtures.filter((f) => typeof f.cif === "string" && typeof f.parses === "boolean");
+  const jcampCases = fixtures.filter((f) => typeof f.jcamp === "string" && typeof f.parses === "boolean");
+  const spectrumSvgCases = fixtures.filter((f) => typeof f.spectrumSvg === "string");
   const rinchiCases = fixtures.filter((f) => typeof f.rinchi === "string");
 
   it("has fixtures to run", () => {
@@ -206,6 +208,8 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       writeCases,
       molfileCases,
       cifCases,
+      jcampCases,
+      spectrumSvgCases,
       rinchiCases,
     ];
     const total = families.reduce((sum, list) => sum + list.length, 0);
@@ -433,6 +437,41 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
               expect(message, fixture.id).toContain(fragment);
             }
           }
+        });
+      }
+    });
+  }
+
+  if (jcampCases.length > 0) {
+    describe("JCAMP-DX ingestion", () => {
+      for (const fixture of jcampCases) {
+        it(fixture.id, () => {
+          const source = fixture.jcamp as string;
+          if (fixture.parses) {
+            expect(parseJcamp(source).toText(), fixture.id).toBe(fixture.text);
+          } else {
+            let message = "";
+            try {
+              parseJcamp(source);
+            } catch (error) {
+              expect(error, fixture.id).toBeInstanceOf(ParseError);
+              message = (error as Error).message;
+            }
+            expect(message, fixture.id).not.toBe("");
+            for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
+              expect(message, fixture.id).toContain(fragment);
+            }
+          }
+        });
+      }
+    });
+  }
+
+  if (spectrumSvgCases.length > 0) {
+    describe("spectrum stick-plot SVG", () => {
+      for (const fixture of spectrumSvgCases) {
+        it(fixture.id, () => {
+          expect(parseText(fixture.input as string).toSvg(), fixture.id).toBe(fixture.spectrumSvg);
         });
       }
     });
