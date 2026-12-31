@@ -20,6 +20,7 @@ import { ParseError, AsciiChemError } from "./errors.js";
 import { parseText } from "./parser.js";
 import { parseSmiles, writeSmiles } from "./smiles.js";
 import { parseMolfile, writeMolfile } from "./molfile.js";
+import { parseCif, writeCif } from "./cif.js";
 import { Formula, Molecule, Reaction, ReactionCascade } from "./model.js";
 import { renderMathml } from "./formatter/mathml.js";
 import { HtmlFormatter } from "./formatter/html.js";
@@ -347,6 +348,8 @@ function ingest(source: string, from: string): Formula {
       const text = existsSync(source) ? readFileSync(source, "utf8") : source;
       return new Formula([parseMolfile(text)]);
     }
+    case "cif":
+      return parseCif(source);
     default:
       throw new ParseError(`unknown --from grammar: ${from}`);
   }
@@ -414,6 +417,8 @@ function render(formula: Formula, format: string): string {
       return formulaToCml(formula);
     case "smiles":
       return writeSmiles(formula);
+    case "cif":
+      return writeCif(formula);
     case "molfile": {
       const molecule = formula.nodes[0];
       if (!(molecule instanceof Molecule)) {

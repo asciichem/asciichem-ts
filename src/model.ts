@@ -167,6 +167,11 @@ export abstract class Node {
     return renderWith<string>("cml", this);
   }
 
+  // Minimal deterministic CIF for a crystal (or a formula of crystals).
+  toCif(): string {
+    return renderWith<string>("cif", this);
+  }
+
   // The linter's diagnostic context (the Ruby Diagnostic#to_s shape):
   // `Atom(C)`, `Crystal(x)`, and the snake-case class name in words
   // for everything else (`Reaction`, `Electron Configuration`).
