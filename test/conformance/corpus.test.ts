@@ -404,37 +404,39 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
     }
   });
 
-  describe("CIF interchange", () => {
-    for (const fixture of cifCases) {
-      it(fixture.id, () => {
-        const source = fixture.cif as string;
-        if (fixture.parses) {
-          const formula = parseCif(source);
-          expect(formula.toText(), fixture.id).toBe(fixture.text);
-          if (typeof fixture.writtenCif === "string") {
-            expect(writeCif(formula), fixture.id).toBe(fixture.writtenCif);
+  if (cifCases.length > 0) {
+    describe("CIF interchange", () => {
+      for (const fixture of cifCases) {
+        it(fixture.id, () => {
+          const source = fixture.cif as string;
+          if (fixture.parses) {
+            const formula = parseCif(source);
+            expect(formula.toText(), fixture.id).toBe(fixture.text);
+            if (typeof fixture.writtenCif === "string") {
+              expect(writeCif(formula), fixture.id).toBe(fixture.writtenCif);
+            }
+            if (fixture.cifRoundTrip) {
+              const reimported = parseCif(writeCif(formula));
+              expect(reimported.toText(), fixture.id).toBe(fixture.text);
+              expect(reimported.toModelJSON(), fixture.id).toEqual(formula.toModelJSON());
+            }
+          } else {
+            let message = "";
+            try {
+              parseCif(source);
+            } catch (error) {
+              expect(error, fixture.id).toBeInstanceOf(ParseError);
+              message = (error as Error).message;
+            }
+            expect(message, fixture.id).not.toBe("");
+            for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
+              expect(message, fixture.id).toContain(fragment);
+            }
           }
-          if (fixture.cifRoundTrip) {
-            const reimported = parseCif(writeCif(formula));
-            expect(reimported.toText(), fixture.id).toBe(fixture.text);
-            expect(reimported.toModelJSON(), fixture.id).toEqual(formula.toModelJSON());
-          }
-        } else {
-          let message = "";
-          try {
-            parseCif(source);
-          } catch (error) {
-            expect(error, fixture.id).toBeInstanceOf(ParseError);
-            message = (error as Error).message;
-          }
-          expect(message, fixture.id).not.toBe("");
-          for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
-            expect(message, fixture.id).toContain(fragment);
-          }
-        }
-      });
-    }
-  });
+        });
+      }
+    });
+  }
 
   // L2: MathML golden parity — exact-string comparison against the
   // reference implementation's output (single-contract rule).
