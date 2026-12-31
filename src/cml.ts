@@ -110,7 +110,8 @@ type AtomExtensionField =
   | "lonePairs"
   | "radicalElectrons"
   | "ringClosures"
-  | "atomParity";
+  | "atomParity"
+  | "atomMap";
 
 // Atom-attribute channel: model field name → wire attribute name
 // (without the `aci:` prefix), in wire order.
@@ -123,6 +124,7 @@ const ATOM_FIELDS: readonly (readonly [AtomExtensionField, string])[] = [
   // The SMILES parity mark rides as stored TH1/TH2 (the wire carries
   // the mark, not derived R/S).
   ["atomParity", "atomParity"],
+  ["atomMap", "atomMap"],
 ];
 
 // Top-level channel element names (the reference TopLevel::HANDLERS
@@ -440,6 +442,7 @@ class MoleculeWalker {
         radicalElectrons: atom.radicalElectrons === undefined ? undefined : String(atom.radicalElectrons),
         ringClosures: atom.ringClosures,
         atomParity: atom.chirality,
+        atomMap: atom.atomMap,
       },
     });
     this.lastAtom = id;
@@ -908,6 +911,12 @@ function readAtom(element: XNode, prefix: string): { id?: string; atom: Atom } {
       undefined,
       undefined,
       attrAci(element, prefix, "atomParity"),
+      undefined, // spinMultiplicity
+      undefined, // atomTitle
+      undefined, // xFract
+      undefined, // yFract
+      undefined, // zFract
+      attrAci(element, prefix, "atomMap"),
     ),
   };
 }

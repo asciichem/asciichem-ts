@@ -4,7 +4,7 @@
 // chemistry-shaped deterministic placer — rings as regular polygons
 // (fused rings anchored on shared atoms), chains as 120-degree
 // zigzags grown breadth-first in source order.
-import { Atom, Bond, Group, Molecule, Node } from "./model.js";
+import { Atom, Bond, Formula, Group, Molecule, Node } from "./model.js";
 
 export interface RingBond {
   digit: string;
@@ -65,7 +65,7 @@ export function unclosedRingAtoms(atoms: Atom[]): number[] {
 // group: the leading bond attaches the branch to the atom before the
 // group, and the continuation resumes from that root — `C(-O)=O`
 // reads C-O and C=O, never O=O.
-export function walkMolecule(molecule: Molecule): LayoutGraph {
+export function walkMolecule(molecule: Molecule | Formula): LayoutGraph {
   const atoms: Atom[] = [];
   const bonds: LayoutGraph["bonds"] = [];
   let previous: number | undefined;
@@ -358,7 +358,7 @@ function idealPoint(sides: number, memberIndex: number, shift: number): Point {
   return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
 }
 
-export function layoutMolecule(molecule: Molecule): { graph: LayoutGraph; positions: Point[] } {
+export function layoutMolecule(molecule: Molecule | Formula): { graph: LayoutGraph; positions: Point[] } {
   const graph = walkMolecule(molecule);
   // Authored coordinates (the CML x2/y2 round-trip, molfile-carried)
   // take precedence over every computed layout — the depiction-hint

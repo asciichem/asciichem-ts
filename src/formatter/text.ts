@@ -127,6 +127,7 @@ export class TextFormatter implements Visitor<string> {
         `@f(${formatCoord(atom.xFract)},${formatCoord(atom.yFract)},${formatCoord(atom.zFract)})`,
       );
     }
+    if (atom.atomMap !== undefined) parts.push(`@map(${atom.atomMap})`);
     return parts.join("");
   }
 

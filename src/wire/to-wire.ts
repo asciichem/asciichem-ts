@@ -81,6 +81,7 @@ class ToWireVisitor implements Visitor<WireNode> {
     if (node.aromatic !== undefined) wire.aromatic = node.aromatic;
     if (node.hydrogens !== undefined) wire.hydrogens = node.hydrogens;
     if (node.chirality !== undefined) wire.chirality = node.chirality as "TH1" | "TH2";
+    if (node.atomMap !== undefined) wire.atomMap = digitsOrNil(node.atomMap);
     return wire;
   }
 

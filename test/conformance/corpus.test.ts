@@ -19,7 +19,22 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { parseText } from "../../src/parser.js";
 import { ParseError } from "../../src/errors.js";
-import { parseSmiles, parseMolfile, writeMolfile, parseCif, writeCif, parseJcamp, parseMhchem } from "../../src/index.js";
+import {
+  parseSmiles,
+  parseMolfile,
+  writeMolfile,
+  parseCif,
+  writeCif,
+  parseJcamp,
+  parseMhchem,
+  parseReactionSmiles,
+  writeReactionSmiles,
+  parseSmarts,
+  parseSdf,
+  writeSdf,
+  parseXyz,
+  writeXyz,
+} from "../../src/index.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
 import { buildGraph } from "../../src/structure.js";
 import { validIdentifier } from "../../src/identifiers.js";
@@ -68,6 +83,16 @@ interface Fixture {
   parses?: boolean;
   roundTrip?: boolean;
   smilesRoundTrip?: boolean;
+  // structure-interchange family
+  reactionSmiles?: string;
+  smarts?: string;
+  sdf?: string;
+  xyz?: string;
+  texts?: string[];
+  writtenReactionSmiles?: string;
+  writtenSdf?: string;
+  writtenXyz?: string;
+  errorIncludes?: string[];
   canonicalSmiles?: string;
   inchi?: string;
   molfileRoundTrip?: boolean;
@@ -190,6 +215,13 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
   const spectrumSvgCases = fixtures.filter((f) => typeof f.spectrumSvg === "string");
   const mhchemCases = fixtures.filter((f) => typeof f.mhchem === "string" && typeof f.parses === "boolean");
   const rinchiCases = fixtures.filter((f) => typeof f.rinchi === "string");
+  const structureInterchangeCases = fixtures.filter(
+    (f) =>
+      typeof f.reactionSmiles === "string" ||
+      typeof f.smarts === "string" ||
+      typeof f.sdf === "string" ||
+      typeof f.xyz === "string",
+  );
 
   it("has fixtures to run", () => {
     expect(fixtures.length).toBeGreaterThan(200);
@@ -215,6 +247,7 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
       spectrumSvgCases,
       mhchemCases,
       rinchiCases,
+      structureInterchangeCases,
     ];
     const total = families.reduce((sum, list) => sum + list.length, 0);
     expect(total, "unclassified fixtures exist").toBe(fixtures.length);
@@ -505,6 +538,93 @@ describe.skipIf(!available)("asciichem-tests corpus", () => {
             expect(message, fixture.id).not.toBe("");
             for (const fragment of (fixture.errorIncludes as string[] | undefined) ?? []) {
               expect(message, fixture.id).toContain(fragment);
+            }
+          }
+        });
+      }
+    });
+  }
+
+  // Structure interchange (#348): reaction SMILES, SMARTS, multi-record
+  // SDF, and XYZ records. A row carries exactly one source-format key
+  // with the shared parses/roundTrip/errorIncludes contract.
+  if (structureInterchangeCases.length > 0) {
+    const expectRejection = (fixture: Fixture, parse: (source: string) => unknown): void => {
+      const source =
+        fixture.reactionSmiles ?? fixture.smarts ?? fixture.sdf ?? fixture.xyz ?? "";
+      let message = "";
+      try {
+        parse(source);
+      } catch (error) {
+        expect(error, fixture.id).toBeInstanceOf(ParseError);
+        message = (error as Error).message;
+      }
+      expect(message, fixture.id).not.toBe("");
+      for (const fragment of fixture.errorIncludes ?? []) {
+        expect(message, fixture.id).toContain(fragment);
+      }
+    };
+
+    describe("structure interchange (reaction SMILES, SMARTS, SDF, XYZ)", () => {
+      for (const fixture of structureInterchangeCases) {
+        it(fixture.id, () => {
+          if (typeof fixture.reactionSmiles === "string") {
+            if (fixture.parses) {
+              const reaction = parseReactionSmiles(fixture.reactionSmiles);
+              expect(reaction.toText(), fixture.id).toBe(fixture.text);
+              const written = writeReactionSmiles(reaction);
+              if (typeof fixture.writtenReactionSmiles === "string") {
+                expect(written, fixture.id).toBe(fixture.writtenReactionSmiles);
+              }
+              if (fixture.roundTrip) {
+                expect(parseReactionSmiles(written).toText(), fixture.id).toBe(fixture.text);
+              }
+            } else {
+              expectRejection(fixture, parseReactionSmiles);
+            }
+            return;
+          }
+          if (typeof fixture.smarts === "string") {
+            if (fixture.parses) {
+              expect(parseSmarts(fixture.smarts).toText(), fixture.id).toBe(fixture.text);
+            } else {
+              expectRejection(fixture, parseSmarts);
+            }
+            return;
+          }
+          if (typeof fixture.sdf === "string") {
+            if (fixture.parses) {
+              const records = parseSdf(fixture.sdf);
+              expect(records.map((formula) => formula.toText()), fixture.id).toEqual(fixture.texts);
+              const written = writeSdf(records);
+              if (typeof fixture.writtenSdf === "string") {
+                expect(written, fixture.id).toBe(fixture.writtenSdf);
+              }
+              if (fixture.roundTrip) {
+                expect(
+                  parseSdf(written).map((formula) => formula.toText()),
+                  fixture.id,
+                ).toEqual(fixture.texts);
+              }
+            } else {
+              expectRejection(fixture, parseSdf);
+            }
+            return;
+          }
+          if (typeof fixture.xyz === "string") {
+            if (fixture.parses) {
+              const records = parseXyz(fixture.xyz);
+              expect(records.map((formula) => formula.toText()), fixture.id).toEqual(fixture.texts);
+              if (typeof fixture.writtenXyz === "string") {
+                expect(writeXyz(records), fixture.id).toBe(fixture.writtenXyz);
+              }
+              if (fixture.roundTrip) {
+                const written =
+                  typeof fixture.writtenXyz === "string" ? fixture.writtenXyz : writeXyz(records);
+                expect(writeXyz(parseXyz(written)), fixture.id).toBe(written);
+              }
+            } else {
+              expectRejection(fixture, parseXyz);
             }
           }
         });
