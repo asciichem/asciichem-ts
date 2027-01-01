@@ -42,8 +42,8 @@ export interface CompositionResult {
 }
 
 interface Tally {
-  elements: Record<string, number>;
-  isotopes: Record<string, Record<string, number>>;
+  elements: Map<string, number>;
+  isotopes: Map<string, Map<string, number>>;
   charge: number;
 }
 
@@ -63,9 +63,15 @@ export function formulaComposition(node: Node): CompositionResult {
 }
 
 function tallyComposition(node: Node, top: boolean): CompositionResult {
-  const tally: Tally = { elements: {}, isotopes: {}, charge: 0 };
+  const tally: Tally = { elements: new Map(), isotopes: new Map(), charge: 0 };
   walkComposition(node, tally, 1, top);
-  return tally;
+  const elements: Record<string, number> = Object.fromEntries(tally.elements);
+  const isotopeEntries = Array.from(tally.isotopes, ([element, byIsotope]) => {
+    const counts: Record<string, number> = Object.fromEntries(byIsotope);
+    return [element, counts] as const;
+  });
+  const isotopes: Record<string, Record<string, number>> = Object.fromEntries(isotopeEntries);
+  return { elements, isotopes, charge: tally.charge };
 }
 
 function walkComposition(node: Node, tally: Tally, mult: number, top: boolean): void {
@@ -101,10 +107,14 @@ function walkAtom(atom: Atom, tally: Tally, mult: number): void {
     throw new QuantitiesError(`cannot compose variable-subscript atom ${atom.element}`);
   }
   const total = (count === 0 ? 1 : count) * mult;
-  tally.elements[atom.element] = (tally.elements[atom.element] ?? 0) + total;
-  const byIsotope = (tally.isotopes[atom.element] ??= {});
+  tally.elements.set(atom.element, (tally.elements.get(atom.element) ?? 0) + total);
+  let byIsotope = tally.isotopes.get(atom.element);
+  if (byIsotope === undefined) {
+    byIsotope = new Map();
+    tally.isotopes.set(atom.element, byIsotope);
+  }
   const key = atom.isotope ?? "";
-  byIsotope[key] = (byIsotope[key] ?? 0) + total;
+  byIsotope.set(key, (byIsotope.get(key) ?? 0) + total);
   // A formal charge on an atom is the species charge as authored
   // (`SO_4^2-` carries 2- on the O atom) — not multiplied by the
   // atom's subscript count.

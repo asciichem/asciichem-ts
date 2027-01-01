@@ -496,8 +496,11 @@ function freeLabelExtent(positions: Point[]): number {
 }
 
 function stripOuter(svg: string): string {
-  const inner = /<svg[^>]*>([\s\S]*)<\/svg>/.exec(svg);
-  return inner ? inner[1].trim() : svg;
+  if (!svg.startsWith("<svg")) return svg;
+  const open = svg.indexOf(">");
+  const close = svg.lastIndexOf("</svg>");
+  if (open === -1 || close < open) return svg;
+  return svg.slice(open + 1, close).trim();
 }
 
 function wrap(elements: string[], bounds: Bounds): string {
