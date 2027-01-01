@@ -12,12 +12,14 @@ import { fromModelJSON } from "../../src/wire/from-wire.js";
 import { ParseError } from "../../src/errors.js";
 import {
   Formula,
+  Molecule,
   NucleicAcid,
   NucleicBase,
   type NucleicKind,
 } from "../../src/model.js";
 import { runLinter } from "../../src/linter.js";
 import { identityFor } from "../../src/inchi.js";
+import { writeSmiles } from "../../src/smiles.js";
 import { initCml, parseCmlToFormula } from "../../src/cml.js";
 import { initJats } from "../../src/formatter/jats.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
@@ -384,9 +386,37 @@ describe("nucleic acids (grammar v0.14.0)", () => {
   });
 
   describe("identity posture", () => {
-    it("rejects InChI derivation for a nucleic acid by name", () => {
+    it("returns a sequence-level identity with the canonical HELM", () => {
       const node = nucleic("nucleic[DNA](direction=5->3){A-G-C-T}");
-      expect(() => identityFor(node)).toThrow(/not InChI-able: nucleic-acid/);
+      const identity = identityFor(node);
+      expect(identity.sequenceSha256).toBe(
+        "8a92727d75b48ddb09eafc7a7e8e0834f7c175367c80a5cf9ac5a95d7ef43c08",
+      );
+      expect(identity.helm).toBe("DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0");
+      expect(identity.inchi).toBeUndefined();
+    });
+
+    it("expands unmodified bases and derives InChI with expand true", () => {
+      const node = nucleic("nucleic[DNA]{A-G}");
+      let seen = "";
+      const engine = {
+        identity: (molecule: Molecule) => {
+          seen = writeSmiles(molecule);
+          return { inchi: "InChI=test", inchikey: "KEY-TEST" };
+        },
+      };
+      const identity = identityFor(node, engine, true);
+      expect(seen).toContain("P(O)(=O)");
+      expect(identity.inchi).toBe("InChI=test");
+      expect(identity.inchikey).toBe("KEY-TEST");
+      expect(identity.sequenceSha256).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("rejects expansion of a modified base", () => {
+      const node = nucleic("nucleic[DNA]{A-G}");
+      node.bases[0].modification = "m6A";
+      const engine = { identity: () => ({ inchi: "unused" }) };
+      expect(() => identityFor(node, engine, true)).toThrow(/modified base/);
     });
   });
 });

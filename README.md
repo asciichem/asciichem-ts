@@ -109,6 +109,8 @@ asciichem lint -i "H_2 + O_2 -> H_2O"  # -f json for the payload
 asciichem validate -i 'H_2O @cas("50-7-8")'
 asciichem parse-cml -i "<cml>…</cml>"  # CML → AsciiChem text
 asciichem identity -i CCO --from smiles  # requires the chemomer extra
+asciichem identity -i "peptide(direction=N->C){Ala-Gly}"  # sequence-sha256 + helm
+asciichem identity -i "peptide(direction=N->C){Ala-Gly}" --expand  # + InChI (engine)
 asciichem resolve --cas 50-78-2 --source chebi
 asciichem cite --cas 50-78-2 --format bibtex  # relaton (default) | bibtex | csl | ris
 asciichem tree
@@ -511,7 +513,10 @@ writeHelm(parse("nucleic[DNA](direction=5->3){A-G-C-T}"));
 - **Peptide** (`Peptide`) — `peptide[Name](direction=N->C,N=<cap>,C=<cap>){residues}`
   with `direction` `N->C` (default) or `C->N`. Residues are the 20
   standard three-letter IUPAC codes plus `Sec` and `Pyl`, separated
-  by `-`; modifications are prefix (`D-`, `L-`, `Ac-`, `Boc-`,
+  by `-`; one-letter shorthand (`A`–`V`, `U` Sec, `O` Pyl) maps to the
+  three-letter canonical codes (`D-A-G` is `Asp-Ala-Gly`; `D`/`L`
+  before a three-letter code or prefix modifier stay modifiers).
+  Modifications are prefix (`D-`, `L-`, `Ac-`, `Boc-`,
   `Fmoc-`) or suffix (`-NH2`, `-OH`) and ride `modification`. The
   model keeps the authored residue order; renderers typeset N→C
   order (a `C->N` spelling reverses it) with terminal caps.
@@ -541,18 +546,27 @@ writeHelm(parse("nucleic[DNA](direction=5->3){A-G-C-T}"));
   leading zeros and non-numeric values are errors); `biologic_sequence`
   reports unknown residue codes and bases outside a node's alphabet
   for directly constructed models.
-- **Identity posture** — `identity` / InChI derivation rejects these
-  nodes by name (`not InChI-able: polymer|peptide|nucleic-acid`).
-  InChI has no layer for an unspecified degree of polymerization or
-  block copolymers; peptide/nucleic sequence digests are deferred
-  rather than forged.
+- **Identity posture** — biologic nodes carry a sequence-level
+  identity: `identityFor` / `biologicIdentity` return the SHA-256 of
+  the node's canonical text (`sequenceSha256`) and, for peptides and
+  nucleic acids, the canonical HELM (`helm`; null for polymers).
+  `--expand` (or `expand: true`) expands a fixed-size polymer,
+  peptide, or nucleic acid to a discrete molecule within the 256-atom
+  cap (`expandBiologic`) and derives its InChI/InChIKey through the
+  configured engine. Engine-level rejection (`not InChI-able:
+  polymer|peptide|nucleic-acid`) remains when a biologic node is
+  passed directly to an engine.
 - **HELM edge** — `parseHelm` / `writeHelm` (CLI `--from helm`,
-  `-t helm`) support a strict minimal subset: one `PEPTIDE1{...}`
-  (three-letter or one-letter natural residues, `[dX]` D-residues),
-  `DNA1{d(A)P...}`, or `RNA1{R(A)P...}` section followed by
-  `$$$$V2.0`. Reversed direction, terminal caps, modifications,
-  other chemistries and malformed HELM raise positioned errors
-  (`ParseError` on ingest, `FormatError` on egress).
+  `-t helm`) support `PEPTIDE1{...}` (one-letter or three-letter
+  natural residues including `U`/`O`, `[dX]` D-residues, bracketed
+  modifications such as `[Ac-Ala]` / `[Ala-NH2]`, and terminal caps
+  `[N=...]` / `[C=...]` with the `[ac]`/`[Ac]`/`[am]`/`[NH2]` ingest
+  aliases), `DNA1{...}` / `RNA1{...}` (sugar monomers, bare base
+  letters, base modifications such as `d(C(m6A))P`, and caps), and
+  `$$$$V2.0`. Egress emits sequences in chemical order, reversing a
+  reversed model direction (`C->N` / `3->5`). Other chemistries and
+  malformed HELM raise positioned errors (`ParseError` on ingest,
+  `FormatError` on egress).
 
 ## Conformance claim
 

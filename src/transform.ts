@@ -888,15 +888,17 @@ function parsePeptideResidues(str: string | undefined): PeptideResidue[] {
   if (str === undefined) {
     throw new ParseError("peptide body is required: give a residue sequence");
   }
-  const residues: PeptideResidue[] = [];
-  let pendingPrefix: string | undefined;
-  const tokens = str.split("-");
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index].trim();
+  const tokens = str.split("-").map((raw, index) => {
+    const token = raw.trim();
     if (token === "") {
       throw new ParseError(`peptide sequence has an empty residue token (position ${index + 1})`);
     }
-    pendingPrefix = consumePeptideToken(token, residues, pendingPrefix);
+    return token;
+  });
+  const residues: PeptideResidue[] = [];
+  let pendingPrefix: string | undefined;
+  for (let index = 0; index < tokens.length; index += 1) {
+    pendingPrefix = consumePeptideToken(tokens[index], tokens[index + 1], residues, pendingPrefix);
   }
   if (pendingPrefix !== undefined) {
     throw new ParseError(`peptide residue modifier ${JSON.stringify(pendingPrefix)} has no residue`);
@@ -905,29 +907,76 @@ function parsePeptideResidues(str: string | undefined): PeptideResidue[] {
   return residues;
 }
 
+// A one-letter residue token maps to its canonical three-letter code.
+// `D` and `L` double as prefix modifiers, so they are resolved in
+// consumePeptideToken before reaching this lookup.
+function peptideResidueCode(token: string | undefined): string | undefined {
+  if (token === undefined) return undefined;
+  if (Peptide.RESIDUE_CODES.includes(token)) return token;
+  if (Object.prototype.hasOwnProperty.call(Peptide.ONE_LETTER_CODES, token)) {
+    return Peptide.ONE_LETTER_CODES[token];
+  }
+  return undefined;
+}
+
+// One-letter `D` and `L` are both amino-acid codes (Asp, Leu) and
+// prefix modifiers. A modifier reading wins only when the next token is
+// a three-letter residue token (`D-Ala`) or another prefix modifier
+// (`D-Ac-Ala`), preserving the existing modifier syntax; before a
+// one-letter residue token (or at the end) the token is the one-letter
+// residue, so one-letter sequences may use D and L freely (`D-A-G` is
+// Asp-Ala-Gly).
+function peptidePrefixModifierToken(token: string, nextToken: string | undefined): boolean {
+  if (!Peptide.PREFIX_MODIFIERS.includes(token)) return false;
+  if (!Object.prototype.hasOwnProperty.call(Peptide.ONE_LETTER_CODES, token)) return true;
+  return (
+    (nextToken !== undefined && Peptide.RESIDUE_CODES.includes(nextToken)) ||
+    (nextToken !== undefined && Peptide.PREFIX_MODIFIERS.includes(nextToken))
+  );
+}
+
 function consumePeptideToken(
   token: string,
+  nextToken: string | undefined,
   residues: PeptideResidue[],
   pendingPrefix: string | undefined,
 ): string | undefined {
-  if (Peptide.RESIDUE_CODES.includes(token)) {
-    residues.push(new PeptideResidue(token, pendingPrefix));
-    return undefined;
-  }
-  if (Peptide.PREFIX_MODIFIERS.includes(token)) {
-    if (pendingPrefix !== undefined) {
+  if (pendingPrefix !== undefined) {
+    const code = peptideResidueCode(token);
+    if (code !== undefined) {
+      residues.push(new PeptideResidue(code, pendingPrefix));
+      return undefined;
+    }
+    if (Peptide.PREFIX_MODIFIERS.includes(token)) {
       throw new ParseError(
-        `peptide residue modifier ${JSON.stringify(pendingPrefix)} has no residue before ${JSON.stringify(token)}`,
+        `peptide residue modifier ${JSON.stringify(pendingPrefix)} ` +
+          `has no residue before ${JSON.stringify(token)}`,
       );
     }
-    return token;
+    if (Peptide.SUFFIX_MODIFIERS.includes(token)) {
+      attachPeptideSuffix(residues, token);
+      return pendingPrefix;
+    }
+    throw unknownPeptideResidue(token);
+  }
+  if (peptidePrefixModifierToken(token, nextToken)) return token;
+  const code = peptideResidueCode(token);
+  if (code !== undefined) {
+    residues.push(new PeptideResidue(code));
+    return undefined;
   }
   if (Peptide.SUFFIX_MODIFIERS.includes(token)) {
     attachPeptideSuffix(residues, token);
-    return pendingPrefix;
+    return undefined;
   }
-  throw new ParseError(
-    `unknown peptide residue ${JSON.stringify(token)} (expected a three-letter IUPAC code such as Ala, Gly, Ser, ` +
+  throw unknownPeptideResidue(token);
+}
+
+function unknownPeptideResidue(token: string): ParseError {
+  return new ParseError(
+    `unknown peptide residue ${JSON.stringify(token)} ` +
+      "(expected a three-letter IUPAC code such as Ala, Gly, Ser, " +
+      "a one-letter code such as A, G, S, " +
       `or a modifier ${[...Peptide.PREFIX_MODIFIERS, ...Peptide.SUFFIX_MODIFIERS].join(", ")})`,
   );
 }

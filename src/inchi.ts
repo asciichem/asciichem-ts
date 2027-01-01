@@ -6,10 +6,23 @@
 // EngineMissingError with guidance; no silent fallback.
 import { Molecule, Node, NucleicAcid, Peptide, Polymer } from "./model.js";
 import { AsciiChemError } from "./errors.js";
+import { TextFormatter } from "./formatter/text.js";
+import { writeHelm } from "./helm.js";
+import { expandBiologic } from "./biologic-expansion.js";
+import { sha256Hex } from "./sha256.js";
 
+/** Derived identity of a structure: the standard InChI string and its
+ * InChIKey. Biologic nodes (polymer, peptide, nucleic-acid) carry a
+ * sequence-level identity instead (asciichem-ruby#373): the SHA-256 of
+ * the canonical text (`sequenceSha256`) and, where the HELM exchange
+ * edge can express the node, the canonical HELM string (`helm`; null
+ * for a polymer). With expansion opted in, the expanded structure's
+ * InChI/InChIKey are also populated. */
 export interface InchiIdentity {
-  readonly inchi: string;
+  readonly inchi?: string;
   readonly inchikey?: string;
+  readonly sequenceSha256?: string;
+  readonly helm?: string | null;
 }
 
 export interface InchiEngine {
@@ -66,13 +79,29 @@ export function rejectNotInchiAble(node: Node): void {
   if (kind !== undefined) throw new AsciiChemError(`not InChI-able: ${kind}`);
 }
 
-export function identityFor(molecule: Molecule | Node, selected?: InchiEngine): InchiIdentity {
-  rejectNotInchiAble(molecule);
+// Derives the identity of one structure. Molecules derive InChI/InChIKey
+// through the configured engine (falling back to the engine passed in;
+// raises EngineMissingError when neither exists). Biologic nodes return
+// a sequence-level identity: the SHA-256 of the canonical text
+// (`sequenceSha256`) plus `helm` for peptides and nucleic acids (null
+// for a polymer). With `expand` true, the node is first expanded to a
+// discrete molecule (BiologicExpansion) and its InChI/InChIKey are
+// added to the identity.
+export function identityFor(
+  node: Node,
+  selected?: InchiEngine,
+  expand = false,
+): InchiIdentity {
+  if (notInchiAbleKind(node) !== undefined) return biologicIdentity(node, selected, expand);
+
   const chosen = selected ?? engine;
   if (!chosen) throw new EngineMissingError();
-  return chosen.identity(molecule as Molecule);
+  return chosen.identity(node as Molecule);
 }
 
+// The identity of a WRITTEN molfile through the engine's molfile
+// leg — the same engine selection and missing-engine contract as
+// {identityFor}.
 export function molfileIdentityFor(molfile: string, selected?: InchiEngine): InchiIdentity {
   const chosen = selected ?? engine;
   if (!chosen) throw new EngineMissingError();
@@ -82,4 +111,38 @@ export function molfileIdentityFor(molfile: string, selected?: InchiEngine): Inc
     );
   }
   return (chosen as MolfileIdentityEngine).identityOfMolfile(molfile);
+}
+
+// The sequence-level identity of a biologic node (polymer, peptide, or
+// nucleic-acid). Works without an InChI engine; with `expand` true the
+// node is expanded to a discrete molecule and the engine derives its
+// InChI/InChIKey.
+export function biologicIdentity(
+  node: Node,
+  selected?: InchiEngine,
+  expand = false,
+): InchiIdentity {
+  if (notInchiAbleKind(node) === undefined) {
+    throw new AsciiChemError(
+      `biologic identity needs a polymer, peptide, or nucleic-acid node, got ${rubyClassName(node)}`,
+    );
+  }
+  const canonical = node.accept(new TextFormatter());
+  const digest = sha256Hex(canonical);
+  const helm =
+    node instanceof Peptide || node instanceof NucleicAcid ? writeHelm(node) : null;
+  if (!expand) return { sequenceSha256: digest, helm };
+
+  const molecule = expandBiologic(node);
+  const derived = identityFor(molecule, selected);
+  return {
+    inchi: derived.inchi,
+    inchikey: derived.inchikey,
+    sequenceSha256: digest,
+    helm,
+  };
+}
+
+function rubyClassName(node: Node): string {
+  return `AsciiChem::Model::${node.constructor.name}`;
 }

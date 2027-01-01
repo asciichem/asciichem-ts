@@ -10,9 +10,10 @@ import "../../src/index.js";
 import { parseText } from "../../src/parser.js";
 import { fromModelJSON } from "../../src/wire/from-wire.js";
 import { ParseError } from "../../src/errors.js";
-import { Formula, Polymer } from "../../src/model.js";
+import { Formula, Molecule, Polymer } from "../../src/model.js";
 import { runLinter } from "../../src/linter.js";
 import { identityFor, inchiEngine, setInchiEngine } from "../../src/inchi.js";
+import { writeSmiles } from "../../src/smiles.js";
 import { initCml, parseCmlToFormula } from "../../src/cml.js";
 import { initJats } from "../../src/formatter/jats.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
@@ -438,30 +439,83 @@ describe("polymers (grammar v0.14.0)", () => {
   });
 
   describe("identity posture", () => {
-    it("rejects InChI derivation for a polymer by name", () => {
+    it("returns a sequence-level identity for a polymer", () => {
       const node = polymer("polymer[PE](n=unknown){CH_2-CH_2}");
-      expect(() => identityFor(node)).toThrow(/not InChI-able: polymer/);
+      const identity = identityFor(node);
+      expect(identity.sequenceSha256).toBe(
+        "56312405673e596cdba7d70c0883d459089bb4bfa6dbc48b921dd9395582efaa",
+      );
+      expect(identity.helm).toBeNull();
+      expect(identity.inchi).toBeUndefined();
     });
 
-    it("rejects InChI derivation even when no engine is configured", () => {
+    it("returns the sequence digest of the canonical text", () => {
+      const node = polymer("polymer[PE](n=10){CH_2-CH_2}");
+      const identity = identityFor(node);
+      expect(identity.sequenceSha256).toBe(
+        "61d136f2323796a6ce9e88803f48b2a42ad792f8e429feac91a7027300f885c6",
+      );
+      expect(identity.helm).toBeNull();
+    });
+
+    it("returns a sequence-level identity even when no engine is configured", () => {
       const previous = inchiEngine();
       setInchiEngine(undefined);
       try {
-        expect(() => identityFor(polymer("polymer[PE](n=10){CH_2-CH_2}"))).toThrow(
-          /not InChI-able: polymer/,
-        );
+        const identity = identityFor(polymer("polymer[PE](n=10){CH_2-CH_2}"));
+        expect(identity.sequenceSha256).toMatch(/^[0-9a-f]{64}$/);
       } finally {
         setInchiEngine(previous);
       }
     });
 
-    it("rejects the identity CLI with exit 5 and not-InChI-able for all three kinds", async () => {
+    it("expands a fixed-n single-block polymer with expand true", () => {
+      const node = polymer("polymer[PE](n=2,head=H,tail=H){CH_2-CH_2}");
+      let seen = "";
+      const engine = {
+        identity: (molecule: Molecule) => {
+          seen = writeSmiles(molecule);
+          return { inchi: "InChI=test", inchikey: "KEY-TEST" };
+        },
+      };
+      const identity = identityFor(node, engine, true);
+      expect(seen).toBe("CCCC");
+      expect(identity.inchi).toBe("InChI=test");
+      expect(identity.inchikey).toBe("KEY-TEST");
+      expect(identity.sequenceSha256).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("rejects expansion of an unknown or block polymer", () => {
+      const engine = { identity: () => ({ inchi: "unused" }) };
+      expect(() =>
+        identityFor(polymer("polymer[PE](n=unknown){CH_2-CH_2}"), engine, true),
+      ).toThrow(/cannot expand polymer: degree of polymerization/);
+
+      const block =
+        "polymer[PS-b-PMMA](n=2){block[PS](n=1){CH_2-CH_2} . block[PMMA](n=1){CH_2-CH_2}}";
+      expect(() => identityFor(polymer(block), engine, true)).toThrow(
+        /only a single plain repeat-unit block/,
+      );
+    });
+
+    it("prints a sequence identity for polymers, peptides, and nucleic acids", async () => {
       const cases: [string, string][] = [
-        ["polymer[PE](n=10){CH_2-CH_2}", "polymer"],
-        ["peptide(direction=N->C){Ala-Gly}", "peptide"],
-        ["nucleic[DNA](direction=5->3){A-G-C-T}", "nucleic-acid"],
+        [
+          "peptide(direction=N->C){Ala-Gly}",
+          "sequence-sha256: 52fd2646260d209599bc94ac74603595599a3ce08b3a925f7a3efc190a3ea7ed\n" +
+            "helm: PEPTIDE1{A.G}$$$$V2.0\n",
+        ],
+        [
+          "nucleic[DNA](direction=5->3){A-G-C-T}",
+          "sequence-sha256: 8a92727d75b48ddb09eafc7a7e8e0834f7c175367c80a5cf9ac5a95d7ef43c08\n" +
+            "helm: DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0\n",
+        ],
+        [
+          "polymer[PE](n=10){CH_2-CH_2}",
+          "sequence-sha256: 61d136f2323796a6ce9e88803f48b2a42ad792f8e429feac91a7027300f885c6\n",
+        ],
       ];
-      for (const [source, kind] of cases) {
+      for (const [source, expected] of cases) {
         let out = "";
         let err = "";
         const io: CliIo = {
@@ -473,9 +527,9 @@ describe("polymers (grammar v0.14.0)", () => {
           },
         };
         const code = await runCli(["identity", "-i", source], io);
-        expect(code, source).toBe(5);
-        expect(out).toBe("");
-        expect(err).toContain(`Identity error: not InChI-able: ${kind}`);
+        expect(code, source).toBe(0);
+        expect(out, source).toBe(expected);
+        expect(err, source).toBe("");
       }
     });
   });

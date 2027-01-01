@@ -1,13 +1,22 @@
 // Unit coverage for the HELM ingest/egress edge (src/helm.ts,
-// asciichem-ruby#353) — the TypeScript mirror of the reference HELM
-// spec: peptide/nucleic-acid ingest, canonical egress, positioned
-// rejections, and the CLI `--from helm` / `-t helm` contract.
+// asciichem-ruby#353, asciichem-ruby#374) — the TypeScript mirror of
+// the reference HELM spec: peptide/nucleic-acid ingest (one-letter
+// codes incl U/O, bracketed modifications, terminal caps, base
+// modifications), canonical egress (reversed directions emitted in
+// chemical order), positioned rejections, and the CLI `--from helm` /
+// `-t helm` contract.
 import { beforeAll, describe, expect, it } from "vitest";
 import "../../src/index.js";
 import { parseText } from "../../src/parser.js";
 import { parseHelm, writeHelm } from "../../src/helm.js";
 import { FormatError, ParseError } from "../../src/errors.js";
-import { Formula, NucleicAcid, NucleicBase, Peptide } from "../../src/model.js";
+import {
+  Formula,
+  NucleicAcid,
+  NucleicBase,
+  Peptide,
+  PeptideResidue,
+} from "../../src/model.js";
 import { initCml } from "../../src/cml.js";
 import { initJats } from "../../src/formatter/jats.js";
 import { runCli, type CliIo } from "../../src/cli.js";
@@ -70,10 +79,49 @@ describe("HELM", () => {
       expect(node.residues.map((r) => r.code)).toEqual(expected);
     });
 
+    it("maps the one-letter codes U and O to Sec and Pyl", () => {
+      const node = parseHelm("PEPTIDE1{U.O}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.residues.map((r) => r.code)).toEqual(["Sec", "Pyl"]);
+    });
+
     it("maps [dX] D-residues to the D modification", () => {
       const node = parseHelm("PEPTIDE1{[dA].G.[dS]}$$$$V2.0").nodes[0] as Peptide;
       expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Gly", "Ser"]);
       expect(node.residues.map((r) => r.modification)).toEqual(["D", undefined, "D"]);
+    });
+
+    it("parses bracketed prefix and suffix residue modifications", () => {
+      const node = parseHelm("PEPTIDE1{[Ac-Ala].G.[Ser-NH2]}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Gly", "Ser"]);
+      expect(node.residues.map((r) => r.modification)).toEqual(["Ac", undefined, "NH2"]);
+    });
+
+    it("parses bracketed D modifications too", () => {
+      const node = parseHelm("PEPTIDE1{[D-Ala].G}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Gly"]);
+      expect(node.residues.map((r) => r.modification)).toEqual(["D", undefined]);
+    });
+
+    it("parses generic terminal caps and the [ac]/[am] aliases", () => {
+      let node = parseHelm("PEPTIDE1{[N=Ac].A.G.[C=NH2]}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.nCap).toBe("Ac");
+      expect(node.cCap).toBe("NH2");
+
+      node = parseHelm("PEPTIDE1{[ac].A.G.[am]}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.nCap).toBe("Ac");
+      expect(node.cCap).toBe("NH2");
+
+      node = parseHelm("PEPTIDE1{[Ac].A.G.[NH2]}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.nCap).toBe("Ac");
+      expect(node.cCap).toBe("NH2");
+    });
+
+    it("parses a bracketed modification with a terminal cap", () => {
+      const node = parseHelm("PEPTIDE1{[N=Boc].[D-Ala].G.[C=OH]}$$$$V2.0").nodes[0] as Peptide;
+      expect(node.nCap).toBe("Boc");
+      expect(node.cCap).toBe("OH");
+      expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Gly"]);
+      expect(node.residues.map((r) => r.modification)).toEqual(["D", undefined]);
     });
 
     it("accepts a trailing newline after the version header", () => {
@@ -120,6 +168,25 @@ describe("HELM", () => {
       const node = parseHelm("DNA1{d(A).d(T)}$$$$V2.0").nodes[0] as NucleicAcid;
       expect(node.bases.map((b) => b.code)).toEqual(["A", "T"]);
     });
+
+    it("parses modified bases inside the sugar parentheses", () => {
+      const node = parseHelm("RNA1{R(A)P.R(U(m))P.R(C(m6A))P}$$$$V2.0").nodes[0] as NucleicAcid;
+      expect(node.bases.map((b) => b.code)).toEqual(["A", "U", "C"]);
+      expect(node.bases.map((b) => b.modification)).toEqual([undefined, "m", "m6A"]);
+    });
+
+    it("parses bare modified base letters", () => {
+      const node = parseHelm("DNA1{A.C(m5C)}$$$$V2.0").nodes[0] as NucleicAcid;
+      expect(node.bases.map((b) => b.code)).toEqual(["A", "C"]);
+      expect(node.bases.map((b) => b.modification)).toEqual([undefined, "m5C"]);
+    });
+
+    it("parses nucleic-acid terminal caps", () => {
+      const node = parseHelm("DNA1{[N=OH].d(A)P.d(T)P.[C=OH]}$$$$V2.0").nodes[0] as NucleicAcid;
+      expect(node.nCap).toBe("OH");
+      expect(node.cCap).toBe("OH");
+      expect(node.bases.map((b) => b.code)).toEqual(["A", "T"]);
+    });
   });
 
   describe("write", () => {
@@ -131,6 +198,11 @@ describe("HELM", () => {
     it("emits canonical HELM for a bare peptide node", () => {
       const node = parseText("peptide{Ala-Gly}").nodes[0];
       expect(writeHelm(node)).toBe("PEPTIDE1{A.G}$$$$V2.0");
+    });
+
+    it("emits Sec and Pyl as one-letter HELM monomers", () => {
+      const formula = parseText("peptide{Sec-Pyl}");
+      expect(writeHelm(formula)).toBe("PEPTIDE1{U.O}$$$$V2.0");
     });
 
     it("emits canonical DNA HELM with d(B)P monomers", () => {
@@ -146,52 +218,113 @@ describe("HELM", () => {
     it("round-trips writes back through parse", () => {
       const helms = [
         "PEPTIDE1{H.S.Q}$$$$V2.0",
-        "DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0",
-        "RNA1{R(A)P.R(U)P.R(G)P}$$$$V2.0",
+        "PEPTIDE1{[N=Ac].[dA].G.[Ser-NH2].[C=OH]}$$$$V2.0",
+        "DNA1{[N=OH].d(A)P.d(G)P.d(C(m5C))P.[C=OH]}$$$$V2.0",
+        "RNA1{R(A)P.R(U(m))P.R(G)P}$$$$V2.0",
       ];
       for (const helm of helms) {
         expect(writeHelm(parseHelm(helm))).toBe(helm);
       }
     });
 
-    it("rejects a reversed peptide direction", () => {
+    it("emits a reversed peptide direction in chemical N->C order", () => {
       const formula = parseText("peptide(direction=C->N){Ala-Gly}");
-      expect(() => writeHelm(formula)).toThrow(FormatError);
-      expect(() => writeHelm(formula)).toThrow(
-        /cannot express peptide direction "C->N" \(only N->C\)/,
+      const helm = writeHelm(formula);
+      expect(helm).toBe("PEPTIDE1{G.A}$$$$V2.0");
+      const back = parseHelm(helm).nodes[0] as Peptide;
+      expect(back.direction).toBe("N->C");
+      expect(back.residues.map((r) => r.code)).toEqual(["Gly", "Ala"]);
+    });
+
+    it("emits peptide terminal caps as [N=...] and [C=...] tokens", () => {
+      const formula = parseText("peptide(direction=N->C,N=Ac){Ala}");
+      expect(writeHelm(formula)).toBe("PEPTIDE1{[N=Ac].A}$$$$V2.0");
+
+      const withBoth = parseText("peptide(direction=N->C,N=H,C=OH){Ala}");
+      expect(writeHelm(withBoth)).toBe("PEPTIDE1{[N=H].A.[C=OH]}$$$$V2.0");
+    });
+
+    it("emits peptide modifications in their bracketed forms", () => {
+      expect(writeHelm(parseText("peptide(direction=N->C){D-Ala}"))).toBe(
+        "PEPTIDE1{[dA]}$$$$V2.0",
+      );
+      expect(writeHelm(parseText("peptide(direction=N->C){Ac-Ala-Gly-Ala-NH2}"))).toBe(
+        "PEPTIDE1{[Ac-Ala].G.[Ala-NH2]}$$$$V2.0",
       );
     });
 
-    it("rejects peptide terminal caps", () => {
-      const formula = parseText("peptide(direction=N->C,N=Ac){Ala}");
-      expect(() => writeHelm(formula)).toThrow(/cannot express peptide terminal caps/);
+    it("corrects the direction and caps together", () => {
+      const formula = parseText("peptide(direction=C->N,N=Ac,C=NH2){Ala-Gly}");
+      expect(writeHelm(formula)).toBe("PEPTIDE1{[N=Ac].G.A.[C=NH2]}$$$$V2.0");
     });
 
-    it("rejects peptide modifications", () => {
-      const formula = parseText("peptide(direction=N->C){D-Ala}");
-      expect(() => writeHelm(formula)).toThrow(/cannot express peptide modification "D"/);
+    it("emits a reversed nucleic-acid direction in chemical 5'->3' order", () => {
+      const formula = parseText("nucleic[DNA](direction=3->5){A-G-C-T}");
+      const helm = writeHelm(formula);
+      expect(helm).toBe("DNA1{d(T)P.d(C)P.d(G)P.d(A)P}$$$$V2.0");
+      const back = parseHelm(helm).nodes[0] as NucleicAcid;
+      expect(back.direction).toBe("5->3");
+      expect(back.bases.map((b) => b.code)).toEqual(["T", "C", "G", "A"]);
+    });
+
+    it("emits nucleic-acid terminal caps as [N=...] and [C=...] tokens", () => {
+      const formula = parseText("nucleic[DNA](direction=5->3,N=OH){A-G}");
+      expect(writeHelm(formula)).toBe("DNA1{[N=OH].d(A)P.d(G)P}$$$$V2.0");
+    });
+
+    it("emits nucleic-acid modifications inside the sugar parentheses", () => {
+      const formula = parseText("nucleic[RNA](direction=5->3){A-U(m)}");
+      expect(writeHelm(formula)).toBe("RNA1{R(A)P.R(U(m))P}$$$$V2.0");
+    });
+
+    it("emits reversed nucleic acids with caps and modifications", () => {
+      const formula = parseText("nucleic[DNA](direction=3->5,N=OH,C=OH){A-G-C(m5C)}");
+      expect(writeHelm(formula)).toBe(
+        "DNA1{[N=OH].d(C(m5C))P.d(G)P.d(A)P.[C=OH]}$$$$V2.0",
+      );
+    });
+
+    it("round-trips a peptide with caps and modifications through write and parse", () => {
+      const source = "peptide(direction=N->C,N=Boc,C=NH2){Ac-Ala-Gly-Ser-OH}";
+      const helm = writeHelm(parseText(source));
+      expect(helm).toBe("PEPTIDE1{[N=Boc].[Ac-Ala].G.[Ser-OH].[C=NH2]}$$$$V2.0");
+      expect(parseHelm(helm).toText()).toBe(source);
     });
 
     it("rejects a residue without a one-letter code", () => {
-      const formula = parseText("peptide(direction=N->C){Sec}");
-      expect(() => writeHelm(formula)).toThrow(/no one-letter code for peptide residue "Sec"/);
-    });
-
-    it("rejects a reversed nucleic-acid direction", () => {
-      const formula = parseText("nucleic[DNA](direction=3->5){A-G-C-T}");
-      expect(() => writeHelm(formula)).toThrow(
-        /cannot express nucleic-acid direction "3->5" \(only 5->3\)/,
+      const node = new Peptide(undefined, "N->C", undefined, undefined, [
+        new PeptideResidue("Xyz"),
+      ]);
+      expect(() => writeHelm(new Formula([node]))).toThrow(
+        /no one-letter code for peptide residue "Xyz"/,
       );
     });
 
-    it("rejects nucleic-acid terminal caps", () => {
-      const formula = parseText("nucleic[DNA](direction=5->3,N=OH){A-G}");
-      expect(() => writeHelm(formula)).toThrow(/cannot express nucleic-acid terminal caps/);
+    it("rejects an unknown peptide modification", () => {
+      const node = new Peptide(undefined, "N->C", undefined, undefined, [
+        new PeptideResidue("Ala", "Xyz"),
+      ]);
+      expect(() => writeHelm(new Formula([node]))).toThrow(
+        /cannot express peptide modification "Xyz" on Ala/,
+      );
     });
 
-    it("rejects nucleic-acid modifications", () => {
-      const formula = parseText("nucleic[RNA](direction=5->3){A-U(m)}");
-      expect(() => writeHelm(formula)).toThrow(/cannot express nucleic-acid modification "m"/);
+    it("rejects a nucleic-acid modification with invalid characters", () => {
+      const node = new NucleicAcid("DNA", "DNA", "5->3", undefined, undefined, [
+        new NucleicBase("A", "m m"),
+      ]);
+      expect(() => writeHelm(new Formula([node]))).toThrow(
+        /cannot express nucleic-acid modification "m m" on base A/,
+      );
+    });
+
+    it("rejects a terminal cap with whitespace or brackets", () => {
+      const peptide = new Peptide(undefined, "N->C", "A B", undefined, [
+        new PeptideResidue("Ala"),
+      ]);
+      expect(() => writeHelm(new Formula([peptide]))).toThrow(
+        /cannot express terminal cap "A B"/,
+      );
     });
 
     it("rejects a base outside the kind's alphabet", () => {
@@ -203,9 +336,25 @@ describe("HELM", () => {
       );
     });
 
+    it("rejects an unknown nucleic-acid kind", () => {
+      const node = new NucleicAcid(
+        "x",
+        "PNA" as unknown as "DNA",
+        "5->3",
+        undefined,
+        undefined,
+        [new NucleicBase("A")],
+      );
+      expect(() => writeHelm(new Formula([node]))).toThrow(
+        /no nucleic-acid kind "PNA" \(allowed: DNA, RNA\)/,
+      );
+    });
+
     it("rejects an empty sequence", () => {
       const node = new Peptide(undefined, "N->C", undefined, undefined, []);
       expect(() => writeHelm(new Formula([node]))).toThrow(/at least one peptide residue/);
+      const nucleic = new NucleicAcid("DNA", "DNA", "5->3", undefined, undefined, []);
+      expect(() => writeHelm(new Formula([nucleic]))).toThrow(/at least one nucleic-acid base/);
     });
 
     it("rejects a formula with more than one node", () => {
@@ -265,8 +414,48 @@ describe("HELM", () => {
     });
 
     it("rejects unsupported monomer brackets", () => {
-      expect(() => parseHelm("PEPTIDE1{[Ac].A}$$$$V2.0")).toThrow(
-        /offset 9.*unsupported HELM peptide monomer "\[Ac\]"/,
+      expect(() => parseHelm("PEPTIDE1{[Xyz].A}$$$$V2.0")).toThrow(
+        /offset 9.*unsupported HELM peptide monomer "\[Xyz\]"/,
+      );
+    });
+
+    it("rejects an unsupported bracketed modification", () => {
+      expect(() => parseHelm("PEPTIDE1{[Ac-Xyz]}$$$$V2.0")).toThrow(
+        /offset 9.*unsupported HELM peptide monomer/,
+      );
+    });
+
+    it("rejects a terminal cap in the wrong position", () => {
+      expect(() => parseHelm("PEPTIDE1{A.[N=Ac].G}$$$$V2.0")).toThrow(
+        /offset 11.*must be the first monomer/,
+      );
+      expect(() => parseHelm("PEPTIDE1{[C=OH].A}$$$$V2.0")).toThrow(
+        /offset 9.*must be the last monomer/,
+      );
+      expect(() => parseHelm("PEPTIDE1{[ac].A.[C=OH].G}$$$$V2.0")).toThrow(
+        /must be the last monomer/,
+      );
+      expect(() => parseHelm("PEPTIDE1{A.[am]}$$$$V2.0")).not.toThrow();
+      expect(() => parseHelm("PEPTIDE1{A.[ac]}$$$$V2.0")).toThrow(
+        /must be the first monomer/,
+      );
+    });
+
+    it("rejects a cap-only polymer section", () => {
+      expect(() => parseHelm("PEPTIDE1{[N=Ac]}$$$$V2.0")).toThrow(
+        /offset 9.*contains no residues/,
+      );
+      expect(() => parseHelm("DNA1{[N=OH]}$$$$V2.0")).toThrow(
+        /offset 5.*contains no monomers/,
+      );
+    });
+
+    it("rejects a nucleic cap in the wrong position", () => {
+      expect(() => parseHelm("DNA1{d(A)P.[C=OH].d(T)P}$$$$V2.0")).toThrow(
+        /nucleic-acid C-terminal cap.*must be the last monomer/,
+      );
+      expect(() => parseHelm("DNA1{d(A)P.[N=OH]}$$$$V2.0")).toThrow(
+        /nucleic-acid N-terminal cap.*must be the first monomer/,
       );
     });
 
@@ -289,6 +478,24 @@ describe("HELM", () => {
     it("rejects an unsupported nucleic monomer", () => {
       expect(() => parseHelm("DNA1{x(A)}$$$$V2.0")).toThrow(
         /offset 5.*unsupported HELM DNA1 monomer "x\(A\)"/,
+      );
+    });
+
+    it("rejects an unclosed base modification", () => {
+      expect(() => parseHelm("DNA1{d(A(m6A)}$$$$V2.0")).toThrow(
+        /unsupported HELM DNA1 monomer/,
+      );
+      expect(() => parseHelm("DNA1{d(A())P}$$$$V2.0")).toThrow(
+        /unsupported HELM DNA1 monomer/,
+      );
+    });
+
+    it("rejects whitespace inside a base modification", () => {
+      expect(() => parseHelm("RNA1{R(A(m 6))P}$$$$V2.0")).toThrow(
+        /offset 5.*must not contain whitespace/,
+      );
+      expect(() => parseHelm("DNA1{d(C(m6 A))P}$$$$V2.0")).toThrow(
+        /must not contain whitespace/,
       );
     });
 
@@ -367,6 +574,34 @@ describe("HELM", () => {
       expect(result.stdout.trim()).toBe("nucleic(direction=5->3){A-G}");
     });
 
+    it("ingests modified peptide and nucleic HELM with --from helm", async () => {
+      let result = await run([
+        "convert",
+        "-i",
+        "PEPTIDE1{[N=Ac].[dA].[Ser-NH2].[C=OH]}$$$$V2.0",
+        "--from",
+        "helm",
+        "-t",
+        "text",
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.stdout.trim()).toBe(
+        "peptide(direction=N->C,N=Ac,C=OH){D-Ala-Ser-NH2}",
+      );
+
+      result = await run([
+        "convert",
+        "-i",
+        "RNA1{R(A)P.R(U(m))P}$$$$V2.0",
+        "--from",
+        "helm",
+        "-t",
+        "text",
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.stdout.trim()).toBe("nucleic(direction=5->3){A-U(m)}");
+    });
+
     it("emits HELM with -t helm", async () => {
       const result = await run([
         "convert",
@@ -391,6 +626,18 @@ describe("HELM", () => {
       expect(result.stdout.trim()).toBe("DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0");
     });
 
+    it("emits reversed peptide HELM with -t helm", async () => {
+      const result = await run([
+        "convert",
+        "-i",
+        "peptide(direction=C->N){Ala-Gly}",
+        "-t",
+        "helm",
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.stdout.trim()).toBe("PEPTIDE1{G.A}$$$$V2.0");
+    });
+
     it("exits 1 on malformed HELM with --from helm", async () => {
       const result = await run(["convert", "-i", "PEPTIDE1{X}$$$$V2.0", "--from", "helm"]);
       expect(result.code).toBe(1);
@@ -398,7 +645,7 @@ describe("HELM", () => {
     });
 
     it("exits 2 on unsupported HELM egress with -t helm", async () => {
-      const result = await run(["convert", "-i", "peptide(direction=C->N){Ala}", "-t", "helm"]);
+      const result = await run(["convert", "-i", "H_2O", "-t", "helm"]);
       expect(result.code).toBe(2);
       expect(result.stderr).toContain("Format error: ");
     });

@@ -10,9 +10,10 @@ import "../../src/index.js";
 import { parseText } from "../../src/parser.js";
 import { fromModelJSON } from "../../src/wire/from-wire.js";
 import { ParseError } from "../../src/errors.js";
-import { Formula, Peptide, PeptideResidue } from "../../src/model.js";
+import { Formula, Molecule, Peptide, PeptideResidue } from "../../src/model.js";
 import { runLinter } from "../../src/linter.js";
-import { identityFor } from "../../src/inchi.js";
+import { identityFor, rejectNotInchiAble } from "../../src/inchi.js";
+import { writeSmiles } from "../../src/smiles.js";
 import { initCml, parseCmlToFormula } from "../../src/cml.js";
 import { initJats } from "../../src/formatter/jats.js";
 import { renderMathml } from "../../src/formatter/mathml.js";
@@ -106,6 +107,63 @@ describe("peptides (grammar v0.14.0)", () => {
       const node = peptide("peptide(direction=N->C){ His - Ser - Gln }");
       expect(node.residues.map((r) => r.code)).toEqual(["His", "Ser", "Gln"]);
     });
+
+    it("accepts one-letter residue codes and maps them to three-letter codes", () => {
+      const node = peptide("peptide(direction=N->C){H-S-Q-G}");
+      expect(node.residues.map((r) => r.code)).toEqual(["His", "Ser", "Gln", "Gly"]);
+      expect(node.residues.map((r) => r.modification)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("maps all 22 one-letter codes including Sec (U) and Pyl (O)", () => {
+      const source = "peptide{A-R-N-D-C-Q-E-G-H-I-L-K-M-F-P-S-T-W-Y-V-U-O}";
+      const expected = [
+        "Ala", "Arg", "Asn", "Asp", "Cys", "Gln", "Glu", "Gly", "His", "Ile",
+        "Leu", "Lys", "Met", "Phe", "Pro", "Ser", "Thr", "Trp", "Tyr", "Val",
+        "Sec", "Pyl",
+      ];
+      const node = peptide(source);
+      expect(node.residues.map((r) => r.code)).toEqual(expected);
+    });
+
+    it("supports prefix and suffix modifiers on one-letter residues", () => {
+      const node = peptide("peptide(direction=N->C){D-Ala-Ac-G-S-NH2-A-U}");
+      expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Gly", "Ser", "Ala", "Sec"]);
+      expect(node.residues.map((r) => r.modification)).toEqual([
+        "D",
+        "Ac",
+        "NH2",
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("resolves D/L as residues before one-letter tokens and modifiers before three-letter tokens", () => {
+      // D-Ala is the D modification (three-letter residue follows).
+      let node = peptide("peptide(direction=N->C){D-Ala-G}");
+      expect(node.residues.map((r) => [r.code, r.modification])).toEqual([
+        ["Ala", "D"],
+        ["Gly", undefined],
+      ]);
+
+      // D-A-G is Asp-Ala-Gly (one-letter tokens follow).
+      node = peptide("peptide(direction=N->C){D-A-G}");
+      expect(node.residues.map((r) => r.code)).toEqual(["Asp", "Ala", "Gly"]);
+
+      node = peptide("peptide(direction=N->C){A-D}");
+      expect(node.residues.map((r) => r.code)).toEqual(["Ala", "Asp"]);
+
+      node = peptide("peptide(direction=N->C){L}");
+      expect(node.residues.map((r) => r.code)).toEqual(["Leu"]);
+    });
+
+    it("canonicalises one-letter residue input to three-letter text", () => {
+      expect(parse("peptide{A-G}").toText()).toBe("peptide(direction=N->C){Ala-Gly}");
+    });
   });
 
   describe("validation", () => {
@@ -153,8 +211,14 @@ describe("peptides (grammar v0.14.0)", () => {
     });
 
     it("rejects a prefix modifier with no residue", () => {
-      expect(() => parse("peptide(direction=N->C){Ala-D}")).toThrow(
-        /modifier "D" has no residue/,
+      expect(() => parse("peptide(direction=N->C){Ala-Ac}")).toThrow(
+        /modifier "Ac" has no residue/,
+      );
+    });
+
+    it("names one-letter codes in the unknown-residue error", () => {
+      expect(() => parse("peptide(direction=N->C){A-B-G}")).toThrow(
+        /unknown peptide residue "B".*one-letter code such as A, G, S/,
       );
     });
 
@@ -351,9 +415,35 @@ describe("peptides (grammar v0.14.0)", () => {
   });
 
   describe("identity posture", () => {
-    it("rejects InChI derivation for a peptide by name", () => {
+    it("returns a sequence-level identity with the canonical HELM", () => {
       const node = peptide("peptide(direction=N->C){Ala-Gly}");
-      expect(() => identityFor(node)).toThrow(/not InChI-able: peptide/);
+      const identity = identityFor(node);
+      expect(identity.sequenceSha256).toBe(
+        "52fd2646260d209599bc94ac74603595599a3ce08b3a925f7a3efc190a3ea7ed",
+      );
+      expect(identity.helm).toBe("PEPTIDE1{A.G}$$$$V2.0");
+      expect(identity.inchi).toBeUndefined();
+    });
+
+    it("keeps the engine-level not InChI-able rejection", () => {
+      const node = peptide("peptide(direction=N->C){Ala-Gly}");
+      expect(() => rejectNotInchiAble(node)).toThrow(/not InChI-able: peptide/);
+    });
+
+    it("expands to a structure and derives InChI with expand true", () => {
+      const node = peptide("peptide(direction=N->C){Ala-Gly}");
+      let seen = "";
+      const engine = {
+        identity: (molecule: Molecule) => {
+          seen = writeSmiles(molecule);
+          return { inchi: "InChI=test", inchikey: "KEY-TEST" };
+        },
+      };
+      const identity = identityFor(node, engine, true);
+      expect(seen).toBe("N[C@@H](C)C(=O)NCC(=O)O");
+      expect(identity.inchi).toBe("InChI=test");
+      expect(identity.inchikey).toBe("KEY-TEST");
+      expect(identity.helm).toBe("PEPTIDE1{A.G}$$$$V2.0");
     });
   });
 });
