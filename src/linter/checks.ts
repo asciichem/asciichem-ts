@@ -36,7 +36,7 @@ import {
 } from "../identifiers.js";
 import { AsciiChemError, ParseError } from "../errors.js";
 import { parseText } from "../parser.js";
-import { identityFor, INSTALL_GUIDE, EngineMissingError } from "../inchi.js";
+import { identityFor, INSTALL_GUIDE, EngineMissingError, type InchiIdentity } from "../inchi.js";
 import {
   Diagnostic,
   LintCheck,
@@ -456,7 +456,7 @@ const identityCrossCheck: LintCheck = (formula, options: LintOptions) => {
 };
 
 function crossCheck(molecule: Molecule, engine: NonNullable<LintOptions["engine"]>): Diagnostic[] {
-  let identity: { inchi: string; inchikey?: string };
+  let identity: InchiIdentity;
   try {
     identity = identityFor(molecule, engine);
   } catch (error) {

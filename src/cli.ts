@@ -34,7 +34,8 @@ import { LatexFormatter } from "./formatter/latex.js";
 import { formulaToCml, initCml, parseCmlToFormula, CmlError } from "./cml.js";
 import { initJats } from "./formatter/jats.js";
 import { runLinter } from "./linter.js";
-import { inchiEngine, identityFor, EngineMissingError, notInchiAbleKind } from "./inchi.js";
+import { inchiEngine, identityFor, biologicIdentity, EngineMissingError, notInchiAbleKind } from "./inchi.js";
+import type { InchiIdentity } from "./inchi.js";
 import { knownConvention, validIdentifier } from "./identifiers.js";
 import { registerChemomerEngine, chemomerAvailable } from "./inchi-chemomer.js";
 import {
@@ -115,7 +116,9 @@ const COMMANDS: readonly { name: string; description: string }[] = [
   },
   {
     name: "identity",
-    description: "Derive InChI/InChIKey locally from the structure (offline; requires an InChI engine)",
+    description:
+      "Derive InChI/InChIKey locally from the structure, or a sequence identity for biologics " +
+      "(offline; InChI requires an engine)",
   },
   { name: "lint", description: "Run chemistry checks; exit 1 on error, 0 if clean" },
   { name: "mass", description: "Molar mass and exact (monoisotopic, isotope-aware) mass" },
@@ -393,17 +396,17 @@ function moleculesIn(node: Node): Molecule[] {
   return [];
 }
 
-// The first top-level node with no InChI form ("polymer", "peptide",
-// "nucleic-acid"), else undefined.
-function firstNotInchiAbleKind(node: Node): string | undefined {
-  if (node instanceof Formula) {
-    for (const child of node.nodes) {
-      const kind = notInchiAbleKind(child);
-      if (kind !== undefined) return kind;
+// The first top-level biologic node (polymer, peptide, nucleic-acid),
+// else undefined. A biologic node carries a sequence-level identity
+// instead of an InChI.
+function firstBiologicNode(records: readonly Node[]): Node | undefined {
+  for (const record of records) {
+    const candidates = record instanceof Formula ? record.nodes : [record];
+    for (const candidate of candidates) {
+      if (notInchiAbleKind(candidate) !== undefined) return candidate;
     }
-    return undefined;
   }
-  return notInchiAbleKind(node);
+  return undefined;
 }
 
 // -- convert ------------------------------------------------------------
@@ -715,11 +718,11 @@ function cmdIdentity(args: ParsedArgs, io: CliIo): Failure | null {
     return failure(5, "Identity error: ", error);
   }
   const records: readonly Node[] = Array.isArray(ingested) ? ingested : [ingested];
-  // Polymers, peptides, and nucleic acids have no InChI form; say so
-  // by name instead of the generic "needs exactly one molecule".
-  for (const record of records) {
-    const kind = firstNotInchiAbleKind(record);
-    if (kind !== undefined) return failure(5, "Identity error: ", `not InChI-able: ${kind}`);
+  // Polymers, peptides, and nucleic acids carry a sequence-level
+  // identity instead of an InChI.
+  const biologic = firstBiologicNode(records);
+  if (biologic !== undefined) {
+    return biologicIdentityCli(biologic, hasFlag(args, "expand"), io);
   }
   const molecules = records.flatMap(moleculesIn);
   if (molecules.length !== 1) {
@@ -729,7 +732,7 @@ function cmdIdentity(args: ParsedArgs, io: CliIo): Failure | null {
       `identity derivation needs exactly one molecule, got ${molecules.length}`,
     );
   }
-  let identity: { inchi: string; inchikey?: string };
+  let identity: InchiIdentity;
   try {
     identity = identityFor(molecules[0]);
   } catch (error) {
@@ -738,8 +741,31 @@ function cmdIdentity(args: ParsedArgs, io: CliIo): Failure | null {
     }
     throw error;
   }
-  emit(io.out, identity.inchi);
+  if (identity.inchi !== undefined) emit(io.out, identity.inchi);
   if (identity.inchikey !== undefined) emit(io.out, identity.inchikey);
+  return null;
+}
+
+function biologicIdentityCli(node: Node, expand: boolean, io: CliIo): Failure | null {
+  let derived: InchiIdentity;
+  try {
+    derived = biologicIdentity(node, undefined, expand);
+  } catch (error) {
+    if (error instanceof EngineMissingError || error instanceof AsciiChemError) {
+      return failure(5, "Identity error: ", error);
+    }
+    throw error;
+  }
+  if (derived.sequenceSha256 !== undefined) {
+    emit(io.out, `sequence-sha256: ${derived.sequenceSha256}`);
+  }
+  if (derived.helm !== null && derived.helm !== undefined) {
+    emit(io.out, `helm: ${derived.helm}`);
+  }
+  if (derived.inchi !== undefined) {
+    emit(io.out, derived.inchi);
+    if (derived.inchikey !== undefined) emit(io.out, derived.inchikey);
+  }
   return null;
 }
 

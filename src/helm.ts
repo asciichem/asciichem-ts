@@ -1,20 +1,30 @@
 // HELM (Hierarchical Editing Language for Macromolecules) ingest and
-// egress edge (asciichem-ruby#353). HELM is an exchange notation, not
-// a native AsciiChem syntax: `parseHelm` maps a minimal supported
-// subset to the native Peptide / NucleicAcid nodes, and `writeHelm`
-// emits the canonical HELM back.
+// egress edge (asciichem-ruby#353, asciichem-ruby#374). HELM is an
+// exchange notation, not a native AsciiChem syntax: `parseHelm` maps
+// the supported subset to the native Peptide / NucleicAcid nodes, and
+// `writeHelm` emits canonical HELM back.
 //
 // Supported subset:
 // - `PEPTIDE1{His.Ser.Gln}$$$$V2.0` — natural amino acids as
-//   three-letter codes or one-letter codes (`H.S.Q`), and `[dX]`
-//   D-residues (`[dA]` → Ala with modification `D`), in N→C order.
+//   three-letter codes or one-letter codes (`H.S.Q`, including `U`
+//   for Sec and `O` for Pyl); `[dX]` D-residues (`[dA]` → Ala with
+//   modification `D`); bracketed residue modifications
+//   `[Ac-Ala]`/`[Ala-NH2]` (prefix and suffix modifiers); and
+//   terminal caps `[N=Ac]`/`[C=NH2]` (plus the aliases `[ac]`/`[Ac]`
+//   at the N-terminus and `[am]`/`[NH2]` at the C-terminus).
 // - `DNA1{d(A)P.d(G)P.d(C)P.d(T)P}$$$$V2.0` or `DNA1{A.G.C.T}` —
-//   the optional `P` after each `d(B)`, or bare base letters.
+//   the optional `P` after each `d(B)`, or bare base letters; a
+//   modification is carried inside the sugar parentheses as
+//   `d(C(m6A))P` (bare `C(m6A)` also accepted); terminal caps as
+//   `[N=OH]` / `[C=OH]`.
 // - `RNA1{R(A)P.R(U)P}$$$$V2.0` or `RNA1{A.U}`.
 //
-// Everything outside the native node (other chemistries, monomer
-// brackets, connections, caps, modifications) is rejected with a
-// positioned ParseError naming the offset.
+// Sequences are always written in chemical order (N→C for peptides,
+// 5'→3' for nucleic acids): a reversed AsciiChem direction is emitted
+// in chemical order, and ingest always produces the default direction
+// (`N->C` / `5->3`). Everything outside the supported subset (other
+// chemistries, connection sections) is rejected with a positioned
+// ParseError naming the offset.
 import { FormatError, ParseError } from "./errors.js";
 import {
   Formula,
@@ -29,34 +39,18 @@ import {
 const VERSION = "V2.0";
 const HEADER = "$$$$";
 
-const PEPTIDE_ONE_LETTER = new Map<string, string>([
-  ["A", "Ala"],
-  ["R", "Arg"],
-  ["N", "Asn"],
-  ["D", "Asp"],
-  ["C", "Cys"],
-  ["Q", "Gln"],
-  ["E", "Glu"],
-  ["G", "Gly"],
-  ["H", "His"],
-  ["I", "Ile"],
-  ["L", "Leu"],
-  ["K", "Lys"],
-  ["M", "Met"],
-  ["F", "Phe"],
-  ["P", "Pro"],
-  ["S", "Ser"],
-  ["T", "Thr"],
-  ["W", "Trp"],
-  ["Y", "Tyr"],
-  ["V", "Val"],
-]);
-
-const PEPTIDE_THREE_TO_ONE = new Map<string, string>(
-  [...PEPTIDE_ONE_LETTER.entries()].map(([letter, code]) => [code, letter]),
+const PEPTIDE_ONE_LETTER = new Map<string, string>(
+  Object.entries(Peptide.ONE_LETTER_CODES),
 );
+const PEPTIDE_THREE_TO_ONE = new Map<string, string>();
+for (const [letter, code] of PEPTIDE_ONE_LETTER) PEPTIDE_THREE_TO_ONE.set(code, letter);
 
 const SUPPORTED_SECTIONS = ["PEPTIDE1", "DNA1", "RNA1"] as const;
+const CAP_PATTERN = /^\[([NC])=([^\[\]\s]+)\]$/;
+const BRACKET_MODIFICATION_PATTERN = /^\[([A-Za-z0-9]+)-([A-Za-z0-9]+)\]$/;
+
+type CapSide = "N" | "C";
+type Cap = [CapSide, string];
 
 // -- parsing ------------------------------------------------------------
 
@@ -69,11 +63,12 @@ export function parseHelm(source: string): Formula {
     throw helmParseError(`missing the ${HEADER} version terminator`, text.length);
   }
 
-  const version = text.slice(headerIndex + HEADER.length).trim();
+  const versionOffset = headerIndex + HEADER.length;
+  const version = text.slice(versionOffset).trim();
   if (version !== VERSION) {
     throw helmParseError(
       `unsupported HELM version ${rubyInspect(version)} (expected ${VERSION})`,
-      headerIndex + HEADER.length,
+      versionOffset,
     );
   }
 
@@ -110,7 +105,7 @@ function parseSection(section: string): Formula {
     throw helmParseError("unexpected content after the HELM polymer body", closing + 1);
   }
 
-  const payload = section.slice(bodyOffset, section.length - 1);
+  const payload = section.slice(bodyOffset, -1);
   switch (name) {
     case "PEPTIDE1":
       return peptideNode(payload, bodyOffset);
@@ -124,17 +119,91 @@ function parseSection(section: string): Formula {
 }
 
 function peptideNode(payload: string, bodyOffset: number): Formula {
-  const residues = splitMonomers(payload, bodyOffset, "peptide").map(([token, offset]) =>
-    parsePeptideMonomer(token, offset),
-  );
+  const tokens = splitMonomers(payload, bodyOffset, "peptide");
+  let nCap: string | undefined;
+  let cCap: string | undefined;
+  const residues: PeptideResidue[] = [];
+  tokens.forEach(([token, offset], index) => {
+    const cap =
+      genericCap(token, offset, tokens.length, index, "peptide") ??
+      aliasCap(token, offset, tokens.length, index);
+    if (cap !== undefined) {
+      const [side, value] = cap;
+      if (side === "N") nCap = value;
+      else cCap = value;
+    } else {
+      residues.push(parsePeptideMonomer(token, offset));
+    }
+  });
+  if (residues.length === 0) {
+    throw helmParseError("HELM peptide polymer contains no residues", bodyOffset);
+  }
+
   const peptide = new Peptide(
     undefined,
     Peptide.DEFAULT_DIRECTION,
-    undefined,
-    undefined,
+    nCap,
+    cCap,
     residues,
   );
   return new Formula([peptide]);
+}
+
+// Generic terminal cap token `[N=...]` / `[C=...]`. Only the first
+// token may be an N cap and only the last a C cap.
+function genericCap(
+  token: string,
+  offset: number,
+  tokenCount: number,
+  index: number,
+  kind: string,
+): Cap | undefined {
+  const match = CAP_PATTERN.exec(token);
+  if (!match) return undefined;
+
+  const side = match[1] as CapSide;
+  if (side === "N" && index > 0) {
+    throw helmParseError(
+      `HELM ${kind} N-terminal cap ${rubyInspect(token)} must be the first monomer`,
+      offset,
+    );
+  }
+  if (side === "C" && index !== tokenCount - 1) {
+    throw helmParseError(
+      `HELM ${kind} C-terminal cap ${rubyInspect(token)} must be the last monomer`,
+      offset,
+    );
+  }
+  return [side, match[2]];
+}
+
+// Pistoia-style cap aliases: `[ac]`/`[Ac]` as the first monomer is an
+// N-terminal Ac cap, `[am]`/`[NH2]` as the last is a C-terminal NH2 cap.
+function aliasCap(
+  token: string,
+  offset: number,
+  tokenCount: number,
+  index: number,
+): Cap | undefined {
+  if (token === "[ac]" || token === "[Ac]") {
+    if (index !== 0) {
+      throw helmParseError(
+        `HELM peptide N-terminal cap ${rubyInspect(token)} must be the first monomer`,
+        offset,
+      );
+    }
+    return ["N", "Ac"];
+  }
+  if (token === "[am]" || token === "[NH2]") {
+    if (index !== tokenCount - 1) {
+      throw helmParseError(
+        `HELM peptide C-terminal cap ${rubyInspect(token)} must be the last monomer`,
+        offset,
+      );
+    }
+    return ["C", "NH2"];
+  }
+  return undefined;
 }
 
 function parsePeptideMonomer(token: string, offset: number): PeptideResidue {
@@ -146,45 +215,78 @@ function parsePeptideMonomer(token: string, offset: number): PeptideResidue {
     }
     return new PeptideResidue(code, "D");
   }
-  if (token.startsWith("[")) {
-    throw helmParseError(
-      `unsupported HELM peptide monomer ${rubyInspect(token)} ` +
-        "(only natural residues and [dX] D-residues are supported)",
-      offset,
-    );
-  }
+  if (token.startsWith("[")) return bracketModifiedResidue(token, offset);
 
   let code = PEPTIDE_ONE_LETTER.get(token);
-  if (code === undefined) {
-    if (!Peptide.RESIDUE_CODES.includes(token)) {
-      throw helmParseError(
-        `unknown HELM peptide monomer ${rubyInspect(token)} ` +
-          "(expected a one-letter or three-letter natural amino-acid code)",
-        offset,
-      );
-    }
-    code = token;
-  }
+  if (code === undefined) code = threeLetterResidue(token, offset);
   return new PeptideResidue(code);
 }
 
-function nucleicNode(kind: "DNA" | "RNA", payload: string, bodyOffset: number): Formula {
-  const bases = splitMonomers(payload, bodyOffset, "nucleic-acid").map(([token, offset]) =>
-    parseNucleicMonomer(kind, token, offset),
+// Bracketed residue modifications in canonical label form:
+// `[Ac-Ala]`, `[Boc-Gly]`, `[Ala-NH2]`, `[Ser-OH]`.
+function bracketModifiedResidue(token: string, offset: number): PeptideResidue {
+  const match = BRACKET_MODIFICATION_PATTERN.exec(token);
+  if (match) {
+    const first = match[1];
+    const second = match[2];
+    if (Peptide.PREFIX_MODIFIERS.includes(first) && Peptide.RESIDUE_CODES.includes(second)) {
+      return new PeptideResidue(second, first);
+    }
+    if (Peptide.RESIDUE_CODES.includes(first) && Peptide.SUFFIX_MODIFIERS.includes(second)) {
+      return new PeptideResidue(first, second);
+    }
+  }
+
+  throw helmParseError(
+    `unsupported HELM peptide monomer ${rubyInspect(token)} ` +
+      "(only natural residues, [dX] D-residues, bracketed modifications " +
+      "such as [Ac-Ala] or [Ala-NH2], and terminal caps are supported)",
+    offset,
   );
+}
+
+function threeLetterResidue(token: string, offset: number): string {
+  if (Peptide.RESIDUE_CODES.includes(token)) return token;
+
+  throw helmParseError(
+    `unknown HELM peptide monomer ${rubyInspect(token)} ` +
+      "(expected a one-letter or three-letter natural amino-acid code)",
+    offset,
+  );
+}
+
+function nucleicNode(kind: NucleicKind, payload: string, bodyOffset: number): Formula {
+  const tokens = splitMonomers(payload, bodyOffset, "nucleic-acid");
+  let nCap: string | undefined;
+  let cCap: string | undefined;
+  const bases: NucleicBase[] = [];
+  tokens.forEach(([token, offset], index) => {
+    const cap = genericCap(token, offset, tokens.length, index, "nucleic-acid");
+    if (cap !== undefined) {
+      const [side, value] = cap;
+      if (side === "N") nCap = value;
+      else cCap = value;
+    } else {
+      bases.push(parseNucleicMonomer(kind, token, offset));
+    }
+  });
+  if (bases.length === 0) {
+    throw helmParseError("HELM nucleic-acid polymer contains no monomers", bodyOffset);
+  }
+
   const node = new NucleicAcid(
     undefined,
     kind,
     NucleicAcid.DEFAULT_DIRECTION,
-    undefined,
-    undefined,
+    nCap,
+    cCap,
     bases,
   );
   return new Formula([node]);
 }
 
-function parseNucleicMonomer(kind: "DNA" | "RNA", token: string, offset: number): NucleicBase {
-  const match = /^([dR])\(([ACGTU])\)P?$/.exec(token);
+function parseNucleicMonomer(kind: NucleicKind, token: string, offset: number): NucleicBase {
+  const match = /^([dR])\(([ACGTU])(?:\(([^()]+)\))?\)P?$/.exec(token);
   if (match) {
     const sugar = match[1];
     const expected = kind === "DNA" ? "d" : "R";
@@ -195,28 +297,44 @@ function parseNucleicMonomer(kind: "DNA" | "RNA", token: string, offset: number)
         offset,
       );
     }
-    return nucleicBase(kind, match[2], token, offset);
+    return nucleicBase(kind, match[2], match[3], token, offset);
   }
-  if (/^[ACGTU]$/.test(token)) return nucleicBase(kind, token, token, offset);
+  const bare = /^([ACGTU])(?:\(([^()]+)\))?$/.exec(token);
+  if (bare) return nucleicBase(kind, bare[1], bare[2], token, offset);
 
   throw helmParseError(`unsupported HELM ${kind}1 monomer ${rubyInspect(token)}`, offset);
 }
 
-function nucleicBase(kind: "DNA" | "RNA", letter: string, token: string, offset: number): NucleicBase {
-  const allowed = NucleicAcid.BASES[kind];
-  if (allowed.includes(letter)) return new NucleicBase(letter);
-  if (letter === NucleicAcid.OTHER_BASE[kind]) {
+function nucleicBase(
+  kind: NucleicKind,
+  letter: string,
+  modification: string | undefined,
+  token: string,
+  offset: number,
+): NucleicBase {
+  if (modification !== undefined && /\s/.test(modification)) {
     throw helmParseError(
-      `HELM ${kind}1 does not accept base ${letter} ` +
-        `(mixed alphabets: ${kind} accepts ${allowed.join(", ")})`,
+      `HELM ${kind}1 base modification ${rubyInspect(modification)} must not contain whitespace`,
       offset,
     );
   }
-  throw helmParseError(
-    `HELM ${kind}1 monomer ${rubyInspect(token)} is not allowed ` +
-      `(allowed bases: ${allowed.join(", ")})`,
-    offset,
-  );
+  const allowed = NucleicAcid.BASES[kind];
+  if (!allowed.includes(letter)) {
+    if (letter === NucleicAcid.OTHER_BASE[kind]) {
+      throw helmParseError(
+        `HELM ${kind}1 does not accept base ${letter} ` +
+          `(mixed alphabets: ${kind} accepts ${allowed.join(", ")})`,
+        offset,
+      );
+    }
+    throw helmParseError(
+      `HELM ${kind}1 monomer ${rubyInspect(token)} is not allowed ` +
+        `(allowed bases: ${allowed.join(", ")})`,
+      offset,
+    );
+  }
+
+  return new NucleicBase(letter, modification);
 }
 
 // Dot-separated monomer list with each token's absolute offset in the
@@ -247,9 +365,10 @@ function helmParseError(message: string, offset: number): ParseError {
 // -- writing ------------------------------------------------------------
 
 /** Emits canonical HELM for a Peptide or NucleicAcid node (or a
- * Formula holding exactly one of them). Reversed direction, terminal
- * caps, and modifications have no minimal-HELM form and raise
- * FormatError; the model is never silently simplified. */
+ * Formula holding exactly one of them). Sequences are emitted in
+ * chemical order, so reversed directions are expressed by reversing
+ * the monomer order; modifications and terminal caps have a
+ * documented bracket form. */
 export function writeHelm(input: Node): string {
   const node = singleNode(input);
   if (node instanceof Peptide) return writePeptide(node);
@@ -271,53 +390,53 @@ function singleNode(input: Node): Node {
 }
 
 function writePeptide(peptide: Peptide): string {
-  if (peptide.direction !== Peptide.DEFAULT_DIRECTION) {
-    throw new FormatError(
-      `HELM output cannot express peptide direction ${rubyInspect(peptide.direction)} (only N->C)`,
-    );
-  }
-  if (peptide.nCap !== undefined || peptide.cCap !== undefined) {
-    throw new FormatError(
-      "HELM output cannot express peptide terminal caps " +
-        `(N=${rubyInspect(peptide.nCap)}, C=${rubyInspect(peptide.cCap)})`,
-    );
-  }
   if (peptide.residues.length === 0) {
     throw new FormatError("HELM output needs at least one peptide residue");
   }
 
-  const letters = peptide.residues.map(peptideLetter);
-  return `PEPTIDE1{${letters.join(".")}}${HEADER}${VERSION}`;
+  const tokens: string[] = [];
+  if (peptide.nCap !== undefined) tokens.push(capToken("N", peptide.nCap));
+  for (const residue of peptide.nToCResidues()) {
+    tokens.push(peptideMonomerText(residue));
+  }
+  if (peptide.cCap !== undefined) tokens.push(capToken("C", peptide.cCap));
+  return `PEPTIDE1{${tokens.join(".")}}${HEADER}${VERSION}`;
 }
 
-function peptideLetter(residue: PeptideResidue): string {
-  if (residue.modification !== undefined) {
-    throw new FormatError(
-      `HELM output cannot express peptide modification ${rubyInspect(residue.modification)} ` +
-        `on ${residue.code} (only unmodified natural residues)`,
-    );
-  }
+function peptideMonomerText(residue: PeptideResidue): string {
+  const modification = residue.modification;
   const letter = PEPTIDE_THREE_TO_ONE.get(residue.code);
-  if (letter === undefined) {
-    throw new FormatError(
-      `HELM output has no one-letter code for peptide residue ${rubyInspect(residue.code)}`,
-    );
+  if (modification === undefined || modification === "") {
+    if (letter === undefined) {
+      throw new FormatError(
+        `HELM output has no one-letter code for peptide residue ${rubyInspect(residue.code)}`,
+      );
+    }
+    return letter;
   }
-  return letter;
+
+  if (modification === "D") {
+    if (letter === undefined) {
+      throw new FormatError(
+        `HELM output has no one-letter code for peptide residue ${rubyInspect(residue.code)}`,
+      );
+    }
+    return `[d${letter}]`;
+  }
+
+  if (Peptide.PREFIX_MODIFIERS.includes(modification)) {
+    return `[${modification}-${residue.code}]`;
+  }
+  if (Peptide.SUFFIX_MODIFIERS.includes(modification)) {
+    return `[${residue.code}-${modification}]`;
+  }
+
+  throw new FormatError(
+    `HELM output cannot express peptide modification ${rubyInspect(modification)} on ${residue.code}`,
+  );
 }
 
 function writeNucleic(node: NucleicAcid): string {
-  if (node.direction !== NucleicAcid.DEFAULT_DIRECTION) {
-    throw new FormatError(
-      `HELM output cannot express nucleic-acid direction ${rubyInspect(node.direction)} (only 5->3)`,
-    );
-  }
-  if (node.nCap !== undefined || node.cCap !== undefined) {
-    throw new FormatError(
-      "HELM output cannot express nucleic-acid terminal caps " +
-        `(N=${rubyInspect(node.nCap)}, C=${rubyInspect(node.cCap)})`,
-    );
-  }
   if (!(NucleicAcid.KINDS as readonly string[]).includes(node.kind)) {
     throw new FormatError(
       `HELM output has no nucleic-acid kind ${rubyInspect(node.kind)} ` +
@@ -328,17 +447,16 @@ function writeNucleic(node: NucleicAcid): string {
     throw new FormatError("HELM output needs at least one nucleic-acid base");
   }
 
-  const monomers = node.bases.map((base) => nucleicMonomerText(node.kind, base));
-  return `${node.kind}1{${monomers.join(".")}}${HEADER}${VERSION}`;
+  const tokens: string[] = [];
+  if (node.nCap !== undefined) tokens.push(capToken("N", node.nCap));
+  for (const base of node.fiveToThreeBases()) {
+    tokens.push(nucleicMonomerText(node.kind, base));
+  }
+  if (node.cCap !== undefined) tokens.push(capToken("C", node.cCap));
+  return `${node.kind}1{${tokens.join(".")}}${HEADER}${VERSION}`;
 }
 
 function nucleicMonomerText(kind: NucleicKind, base: NucleicBase): string {
-  if (base.modification !== undefined) {
-    throw new FormatError(
-      `HELM output cannot express nucleic-acid modification ${rubyInspect(base.modification)} ` +
-        `on base ${base.code}`,
-    );
-  }
   const allowed = NucleicAcid.BASES[kind] ?? [];
   if (!allowed.includes(base.code)) {
     throw new FormatError(
@@ -346,7 +464,34 @@ function nucleicMonomerText(kind: NucleicKind, base: NucleicBase): string {
         `(allowed: ${allowed.join(", ")})`,
     );
   }
-  return kind === "DNA" ? `d(${base.code})P` : `R(${base.code})P`;
+
+  const modification = base.modification;
+  if (
+    modification !== undefined &&
+    (modification.includes("(") ||
+      modification.includes(")") ||
+      /\s/.test(modification) ||
+      modification.includes("."))
+  ) {
+    throw new FormatError(
+      `HELM output cannot express nucleic-acid modification ${rubyInspect(modification)} ` +
+        `on base ${base.code}`,
+    );
+  }
+
+  const monomer =
+    modification !== undefined && modification !== ""
+      ? `${base.code}(${modification})`
+      : base.code;
+  const sugar = kind === "DNA" ? "d" : "R";
+  return `${sugar}(${monomer})P`;
+}
+
+function capToken(side: CapSide, value: string): string {
+  if (value === "" || /[\s\[\]]/.test(value)) {
+    throw new FormatError(`HELM output cannot express terminal cap ${rubyInspect(value)}`);
+  }
+  return `[${side}=${value}]`;
 }
 
 // The Ruby inspect shape for the error messages: double-quoted strings,

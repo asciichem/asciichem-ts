@@ -114,12 +114,18 @@ export {
 export {
   EngineMissingError as InchiEngineMissingError,
   identityFor as inchiIdentityFor,
+  biologicIdentity,
   setInchiEngine,
   notInchiAbleKind,
   rejectNotInchiAble,
   type InchiEngine,
   type InchiIdentity,
 } from "./inchi.js";
+export {
+  expandBiologic,
+  atomCount as biologicAtomCount,
+  MAX_ATOMS as BIOLOGIC_MAX_ATOMS,
+} from "./biologic-expansion.js";
 export { chemomerAvailable, registerChemomerEngine } from "./inchi-chemomer.js";
 export { plurimathAvailable, registerPlurimathMath, registerPlurimathMathFromModule, ommlForSource } from "./math-plurimath.js";
 export { initBrowserEngine } from "./parg/engine.js";
