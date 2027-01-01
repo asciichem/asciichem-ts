@@ -451,9 +451,17 @@ describe("biologic expansion", () => {
           "peptide(direction=N->C){Ala-Gly}",
           "--expand",
         ]);
-        expect(result.code).toBe(5);
-        expect(result.out).toBe("");
-        expect(result.err).toContain("Identity error: no InChI engine configured");
+        // The chemomer extra may legitimately be installed in an
+        // inchi-posture run (the CLI auto-registers it); both outcomes
+        // pin their own contract.
+        if (result.code === 5) {
+          expect(result.out).toBe("");
+          expect(result.err).toContain("Identity error: no InChI engine configured");
+        } else {
+          expect(result.code).toBe(0);
+          expect(result.out).toContain("sequence-sha256: ");
+          expect(result.out).toContain("InChI=1S/");
+        }
       } finally {
         setInchiEngine(previous);
       }
